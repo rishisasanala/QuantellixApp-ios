@@ -106,6 +106,55 @@ def details(value):
                    color=MUTED, selectable=True)
 
 
+def chart_view(png, title):
+    image_bytes = b64decode(png)
+
+    def open_chart(event):
+        page = event.control.page
+        viewer = ft.InteractiveViewer(
+            content=ft.Image(src=image_bytes, fit=ft.BoxFit.CONTAIN, semantics_label=title),
+            expand=True, min_scale=1, max_scale=8, pan_enabled=True, scale_enabled=True,
+            boundary_margin=ft.Margin.all(32),
+        )
+
+        async def fit(_):
+            await viewer.reset()
+
+        async def zoom_in(_):
+            await viewer.zoom(1.5)
+
+        async def zoom_out(_):
+            await viewer.zoom(1 / 1.5)
+
+        page.show_dialog(ft.AlertDialog(
+            title=ft.Text(title),
+            inset_padding=ft.Padding.all(8),
+            content_padding=ft.Padding.all(12),
+            content=ft.Container(
+                width=max(180, (page.width or 360) - 48),
+                height=max(150, (page.height or 640) - 210),
+                content=ft.Column([
+                    supporting("Pinch with two fingers to zoom. Drag to move the chart."),
+                    viewer,
+                ]),
+            ),
+            actions=[
+                ft.IconButton(ft.Icons.REMOVE, tooltip="Zoom out", on_click=zoom_out),
+                ft.IconButton(ft.Icons.ADD, tooltip="Zoom in", on_click=zoom_in),
+                ft.TextButton("Fit chart", on_click=fit),
+                ft.TextButton("Done", on_click=lambda _: page.pop_dialog()),
+            ],
+        ))
+
+    return ft.Column([
+        ft.Container(
+            content=ft.Image(src=image_bytes, height=230, fit=ft.BoxFit.CONTAIN, semantics_label=title),
+            on_click=open_chart,
+        ),
+        ft.TextButton("Open zoomable chart", icon=ft.Icons.OPEN_IN_FULL, on_click=open_chart),
+    ], spacing=4)
+
+
 def result_view(tab, payload):
     controls = [heading(tab), supporting(TAB_DESCRIPTIONS[tab])]
     if tab == "Agentic" and isinstance(payload, dict):
@@ -116,31 +165,9 @@ def result_view(tab, payload):
                                  if key not in {"analysis_source", "executive_findings"}}))
     elif tab in {"Correlate", "Decision Tree"}:
         if payload.get("png"):
-            chart = ft.Image(src=b64decode(payload["png"]), fit=ft.BoxFit.CONTAIN, semantics_label=tab)
             if tab == "Correlate":
                 controls = []
-            viewer = ft.InteractiveViewer(
-                content=chart, height=230, min_scale=1, max_scale=8,
-                pan_enabled=True, scale_enabled=True,
-            )
-
-            async def zoom_in(_):
-                await viewer.zoom(1.5)
-
-            async def zoom_out(_):
-                await viewer.zoom(1 / 1.5)
-
-            async def fit_tree(_):
-                await viewer.reset()
-
-            controls.extend([
-                viewer,
-                ft.Row([
-                    ft.IconButton(ft.Icons.REMOVE, tooltip="Zoom out", on_click=zoom_out),
-                    ft.IconButton(ft.Icons.ADD, tooltip="Zoom in", on_click=zoom_in),
-                    ft.TextButton("Fit graph" if tab == "Correlate" else "Fit tree", on_click=fit_tree),
-                ], wrap=True),
-            ])
+            controls.append(chart_view(payload["png"], tab))
         else:
             controls.append(supporting("This run did not produce a chart for this view."))
         if tab == "Decision Tree":
@@ -180,8 +207,7 @@ def result_view(tab, payload):
                 ft.ExpansionTile(
                     title=ft.Text(chart["title"]),
                     expanded=index == 0,
-                    controls=[ft.Image(src=b64decode(chart["png"]), fit=ft.BoxFit.CONTAIN,
-                                       semantics_label=chart["title"])],
+                    controls=[chart_view(chart["png"], chart["title"])],
                 )
                 for index, chart in enumerate(charts)
             )
