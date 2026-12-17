@@ -1,0 +1,187 @@
+[
+  {
+    "badge": "G1",
+    "display_name": "Conversion",
+    "category_label": "Get Order"
+  },
+  {
+    "badge": "G2",
+    "display_name": "Revenue",
+    "category_label": "Get Order"
+  },
+  {
+    "badge": "G3",
+    "display_name": "Skip discounts for loyal buyers",
+    "category_label": "Get Order"
+  },
+  {
+    "badge": "G4",
+    "display_name": "Who will buy again",
+    "category_label": "Get Order"
+  },
+  {
+    "badge": "G5",
+    "display_name": "Best first product to push",
+    "category_label": "Get Order"
+  },
+  {
+    "badge": "G6",
+    "display_name": "Rank what will sell",
+    "category_label": "Get Order"
+  },
+  {
+    "badge": "G7",
+    "display_name": "Win back gone quiet",
+    "category_label": "Get Order"
+  },
+  {
+    "badge": "G8",
+    "display_name": "Promo only when it works",
+    "category_label": "Get Order"
+  },
+  {
+    "badge": "G9",
+    "display_name": "Right day to remind",
+    "category_label": "Get Order"
+  },
+  {
+    "badge": "G10",
+    "display_name": "Monitoring visitors activity",
+    "category_label": "Get Order"
+  },
+  {
+    "badge": "E1",
+    "display_name": "Improve Sales Forecast",
+    "category_label": "Execute Order"
+  },
+  {
+    "badge": "E2",
+    "display_name": "Minimize Forecast Variance",
+    "category_label": "Execute Order"
+  },
+  {
+    "badge": "E3",
+    "display_name": "Reduce Stockouts",
+    "category_label": "Execute Order"
+  },
+  {
+    "badge": "E4",
+    "display_name": "Reduce Lead Time",
+    "category_label": "Execute Order"
+  },
+  {
+    "badge": "E5",
+    "display_name": "Reduce Margin Leakage",
+    "category_label": "Execute Order"
+  },
+  {
+    "badge": "E6",
+    "display_name": "Reduce Defect Risk",
+    "category_label": "Execute Order"
+  },
+  {
+    "badge": "E7",
+    "display_name": "Reduce Purchase Cost",
+    "category_label": "Execute Order"
+  },
+  {
+    "badge": "E8",
+    "display_name": "Inventory Reorder Trigger",
+    "category_label": "Execute Order"
+  },
+  {
+    "badge": "E9",
+    "display_name": "Single-Source Risk Mitigation",
+    "category_label": "Execute Order"
+  },
+  {
+    "badge": "E10",
+    "display_name": "PO Compliance Assurance",
+    "category_label": "Execute Order"
+  },
+  {
+    "badge": "F1",
+    "display_name": "Customer Order Acceptance",
+    "category_label": "Order Fulfillment"
+  },
+  {
+    "badge": "F2",
+    "display_name": "Order Validation",
+    "category_label": "Order Fulfillment"
+  },
+  {
+    "badge": "F3",
+    "display_name": "Payment Verification",
+    "category_label": "Order Fulfillment"
+  },
+  {
+    "badge": "F4",
+    "display_name": "Inventory Allocation",
+    "category_label": "Order Fulfillment"
+  },
+  {
+    "badge": "F5",
+    "display_name": "Inventory Reservation",
+    "category_label": "Order Fulfillment"
+  },
+  {
+    "badge": "F6",
+    "display_name": "Reduce Picking Delay",
+    "category_label": "Order Fulfillment"
+  },
+  {
+    "badge": "F7",
+    "display_name": "Reduce Packing Delay",
+    "category_label": "Order Fulfillment"
+  },
+  {
+    "badge": "F8",
+    "display_name": "Reduce Quality Failure Rate",
+    "category_label": "Order Fulfillment"
+  },
+  {
+    "badge": "F9",
+    "display_name": "Reduce Dispatch Delay",
+    "category_label": "Order Fulfillment"
+  },
+  {
+    "badge": "F10",
+    "display_name": "Reduce Transit Delay",
+    "category_label": "Order Fulfillment"
+  },
+  {
+    "badge": "F11",
+    "display_name": "Improve ETA Accuracy",
+    "category_label": "Order Fulfillment"
+  },
+  {
+    "badge": "F12",
+    "display_name": "Reduce Delivery Failure Rate",
+    "category_label": "Order Fulfillment"
+  },
+  {
+    "badge": "S1",
+    "display_name": "Increase On-Time Orders",
+    "category_label": "Service Order"
+  },
+  {
+    "badge": "S2",
+    "display_name": "Reduce Fraudulent Orders",
+    "category_label": "Service Order"
+  },
+  {
+    "badge": "S3",
+    "display_name": "Reduce Support Tickets",
+    "category_label": "Service Order"
+  },
+  {
+    "badge": "S4",
+    "display_name": "Reduce Product Returns",
+    "category_label": "Service Order"
+  },
+  {
+    "badge": "S5",
+    "display_name": "Reduce Payment Failures",
+    "category_label": "Service Order"
+  }
+]

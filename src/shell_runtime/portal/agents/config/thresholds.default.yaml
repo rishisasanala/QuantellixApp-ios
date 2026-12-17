@@ -1,0 +1,165 @@
+# Production-Grade Multi-Test Sentinel Anomaly Configuration
+# Replaces simple single-fence comparisons with a 4-Tier Test Engine:
+#   Test A: Target-based SLA breaches (Headline alerts)
+#   Test B: Temporal drift & regression (Recent window vs prior reference window)
+#   Test C: Segment Hotspots (Supplier/DC/Category sub-segment deviations)
+#   Test D: Tail Risk (Distribution insights, capped at Medium)
+
+config_version: "2.1.0"
+strategy: "adaptive_statistical"
+
+# Backward compatibility statistical fences
+statistical_fences:
+  percentile_upper: 90.0
+  percentile_lower: 10.0
+  z_score_cutoff: 2.0
+  iqr_fence_multiplier: 1.5
+  min_samples_required: 50
+
+# 1. Test A: Target-based SLA & Performance Standards
+# Configured targets represent enterprise SLA or contractual commitments.
+sla_targets:
+  E1: { target: 90.0, unit: "%", target_type: "continuous", bad_direction: "lower" }     # Sales Forecast Accuracy
+  E2: { target: 10.0, unit: "%", target_type: "continuous", bad_direction: "higher" }    # Forecast Error Variance
+  E3: { target: 0.02, unit: "rate", target_type: "binary_rate", bad_direction: "higher" } # Stockout Rate (max 2%)
+  E4: { target: 7.0, unit: "days", target_type: "continuous", bad_direction: "higher" }   # Delivery Lead Time SLA (7 days)
+  E5: { target: 200.0, unit: "$", target_type: "continuous", bad_direction: "higher" }   # Margin Leakage per transaction
+  E6: { target: 0.03, unit: "rate", target_type: "binary_rate", bad_direction: "higher" } # Defect Rate (max 3%)
+  E7: { target: 25.0, unit: "$", target_type: "continuous", bad_direction: "higher" }    # Benchmark Purchase Cost
+  E8: { target: 0.05, unit: "rate", target_type: "binary_rate", bad_direction: "higher" } # Reorder Emergency Rate (max 5%)
+  E9: { target: 0.85, unit: "rate", target_type: "binary_rate", bad_direction: "lower" }  # Preferred Supplier Rate (min 85%)
+  E10: { target: 0.95, unit: "rate", target_type: "binary_rate", bad_direction: "lower" } # PO Compliance Rate (min 95%)
+  # Get Order Solutions (G1 - G10)
+  G1: { target: 3.5, unit: "%", target_type: "continuous", bad_direction: "lower" }       # Shopper Conversion Rate (min 3.5%)
+  G2: { target: 45.0, unit: "$", target_type: "continuous", bad_direction: "lower" }     # Revenue per Visitor (min $45)
+  G3: { target: 65.0, unit: "%", target_type: "continuous", bad_direction: "lower" }     # Full-Price Buyer Retention (min 65%)
+  G4: { target: 28.0, unit: "%", target_type: "continuous", bad_direction: "lower" }     # Repeat Buyer Rate (min 28%)
+  G5: { target: 22.0, unit: "%", target_type: "continuous", bad_direction: "lower" }     # High-LTV Share (min 22%)
+  G6: { target: 120.0, unit: "units", target_type: "continuous", bad_direction: "lower" } # Future SKU Demand (min 120 units)
+  G7: { target: 8.0, unit: "%", target_type: "continuous", bad_direction: "higher" }      # Churn Rate (max 8%)
+  G8: { target: 35.0, unit: "%", target_type: "continuous", bad_direction: "higher" }     # Promo Sensitivity (max 35%)
+  G9: { target: 30.0, unit: "days", target_type: "continuous", bad_direction: "higher" }  # Days to Repurchase (max 30 days)
+  G10: { target: 25.0, unit: "%", target_type: "continuous", bad_direction: "higher" }   # Inactive Browser Rate (max 25%)
+  # Service Order Solutions (S1 - S5)
+  S1: { target: 92.0, unit: "%", target_type: "continuous", bad_direction: "lower" }    # On-Time Delivery Rate (min 92%)
+  S2: { target: 2.5, unit: "%", target_type: "continuous", bad_direction: "higher" }   # Fraud Order Rate (max 2.5%)
+  S3: { target: 85.0, unit: "%", target_type: "continuous", bad_direction: "lower" }   # CSAT Score (min 85%)
+  S4: { target: 5.0, unit: "%", target_type: "continuous", bad_direction: "higher" }   # Return Rate (max 5%)
+  S5: { target: 3.0, unit: "%", target_type: "continuous", bad_direction: "higher" }   # Payment Failure Rate (max 3%)
+  # Fulfillment Order Solutions (F1 - F12)
+  F1: { target: 95.0, unit: "%", target_type: "continuous", bad_direction: "lower" }   # Order Acceptance Rate (min 95%)
+  F2: { target: 97.0, unit: "%", target_type: "continuous", bad_direction: "lower" }   # Order Validation Pass Rate (min 97%)
+  F3: { target: 96.0, unit: "%", target_type: "continuous", bad_direction: "lower" }   # Payment Auth Rate (min 96%)
+  F4: { target: 90.0, unit: "%", target_type: "continuous", bad_direction: "lower" }   # Inventory Allocation Accuracy (min 90%)
+  F5: { target: 93.0, unit: "%", target_type: "continuous", bad_direction: "lower" }   # Reservation Success Rate (min 93%)
+  F6: { target: 5.0, unit: "%", target_type: "continuous", bad_direction: "higher" }   # Picking Delay Rate (max 5%)
+  F7: { target: 4.0, unit: "%", target_type: "continuous", bad_direction: "higher" }   # Packing Delay Rate (max 4%)
+  F8: { target: 3.0, unit: "%", target_type: "continuous", bad_direction: "higher" }   # QC Failure Rate (max 3%)
+  F9: { target: 4.0, unit: "%", target_type: "continuous", bad_direction: "higher" }   # Dispatch Delay Rate (max 4%)
+  F10: { target: 6.0, unit: "%", target_type: "continuous", bad_direction: "higher" }  # Transit Delay Rate (max 6%)
+  F11: { target: 88.0, unit: "%", target_type: "continuous", bad_direction: "lower" }  # ETA Accuracy Rate (min 88%)
+  F12: { target: 3.5, unit: "%", target_type: "continuous", bad_direction: "higher" }  # Last-Mile Failure Rate (max 3.5%)
+
+# 2. Test B: Temporal Window Drift & Regression Configuration
+temporal_window:
+  recent_days: 30                  # Last 30 days
+  reference_days: 90               # Prior 90 days reference baseline
+  significance_alpha: 0.05         # Mann-Whitney / Welch's p-value threshold
+  min_effect_size_pct: 10.0        # Minimum percentage shift to trigger regression alert
+  min_cohens_d: 0.20               # Minimum Cohen's d effect size to prevent noise on 50k rows
+  use_mann_whitney_for_skewed: true
+  exclude_incomplete_orders: true  # Exclude censored/pending orders from recent window
+
+# 3. Test C: Segment Hotspot Analysis
+segment_hotspots:
+  dimensions: ["supplier_id", "dc_id", "category"]
+  min_segment_samples: 30          # Minimum sample size within segment to avoid small-sample noise
+  deviation_factor: 1.30           # 30% worse than fleet average qualifies as a hotspot
+  fdr_alpha: 0.05                  # Benjamini-Hochberg False Discovery Rate correction
+  max_cardinality_per_dimension: 50 # Cap scanned cardinality to top 50 segments
+
+# 4. Test D: Tail Risk (Distribution Insights)
+tail_risk:
+  percentile_upper: 90.0           # 90th percentile tail
+  percentile_lower: 10.0           # 10th percentile tail
+  max_severity: "medium"           # Tail risk alone is a distribution insight, capped at Medium
+
+# 5. Metric Directionality & Column Mapping
+metric_direction:
+  E1: { target_kpi: "sales_quantity", bad_direction: "lower", target_type: "continuous", unit: "units" }
+  E2: { target_kpi: "sales_forecast_error", bad_direction: "higher", target_type: "continuous", unit: "%" }
+  E3: { target_kpi: "stock_out_flag", bad_direction: "higher", target_type: "binary_rate", unit: "rate" }
+  E4: { target_kpi: "lead_time_days", bad_direction: "higher", target_type: "continuous", unit: "days" }
+  E5: { target_kpi: "margin_leakage", bad_direction: "higher", target_type: "continuous", unit: "USD" }
+  E6: { target_kpi: "is_high_defect_risk", bad_direction: "higher", target_type: "binary_rate", unit: "rate" }
+  E7: { target_kpi: "purchase_cost", bad_direction: "higher", target_type: "continuous", unit: "USD" }
+  E8: { target_kpi: "is_reorder_required", bad_direction: "higher", target_type: "binary_rate", unit: "rate" }
+  E9: { target_kpi: "is_preferred_supplier", bad_direction: "lower", target_type: "binary_rate", unit: "rate" }
+  E10: { target_kpi: "is_po_compliant", bad_direction: "lower", target_type: "binary_rate", unit: "rate" }
+  # Get Order Solutions (G1 - G10)
+  G1: { target_kpi: "is_buyer", bad_direction: "lower", target_type: "binary_rate", unit: "%" }
+  G2: { target_kpi: "totalrevenue", bad_direction: "lower", target_type: "continuous", unit: "USD" }
+  G3: { target_kpi: "is_full_price_buyer", bad_direction: "lower", target_type: "binary_rate", unit: "%" }
+  G4: { target_kpi: "is_repeat_buyer", bad_direction: "lower", target_type: "binary_rate", unit: "%" }
+  G5: { target_kpi: "is_high_ltv", bad_direction: "lower", target_type: "binary_rate", unit: "%" }
+  G6: { target_kpi: "itemsPurchased_future", bad_direction: "lower", target_type: "continuous", unit: "units" }
+  G7: { target_kpi: "is_churned", bad_direction: "higher", target_type: "binary_rate", unit: "%" }
+  G8: { target_kpi: "promotion_sensitivity", bad_direction: "higher", target_type: "continuous", unit: "%" }
+  G9: { target_kpi: "days_until_next_purchase", bad_direction: "higher", target_type: "continuous", unit: "days" }
+  G10: { target_kpi: "is_low_activity", bad_direction: "higher", target_type: "binary_rate", unit: "%" }
+  # Service Order Solutions (S1 - S5)
+  S1: { target_kpi: "on_time_delivery", bad_direction: "lower", target_type: "continuous", unit: "%" }
+  S2: { target_kpi: "is_fraud", bad_direction: "higher", target_type: "binary_rate", unit: "%" }
+  S3: { target_kpi: "csat_score", bad_direction: "lower", target_type: "continuous", unit: "%" }
+  S4: { target_kpi: "return_rate", bad_direction: "higher", target_type: "continuous", unit: "%" }
+  S5: { target_kpi: "payment_failure_rate", bad_direction: "higher", target_type: "continuous", unit: "%" }
+  # Fulfillment Order Solutions (F1 - F12)
+  F1: { target_kpi: "order_acceptance_rate", bad_direction: "lower", target_type: "continuous", unit: "%" }
+  F2: { target_kpi: "validation_pass_rate", bad_direction: "lower", target_type: "continuous", unit: "%" }
+  F3: { target_kpi: "payment_auth_rate", bad_direction: "lower", target_type: "continuous", unit: "%" }
+  F4: { target_kpi: "allocation_accuracy", bad_direction: "lower", target_type: "continuous", unit: "%" }
+  F5: { target_kpi: "reservation_rate", bad_direction: "lower", target_type: "continuous", unit: "%" }
+  F6: { target_kpi: "picking_delay_rate", bad_direction: "higher", target_type: "continuous", unit: "%" }
+  F7: { target_kpi: "packing_delay_rate", bad_direction: "higher", target_type: "continuous", unit: "%" }
+  F8: { target_kpi: "qc_failure_rate", bad_direction: "higher", target_type: "continuous", unit: "%" }
+  F9: { target_kpi: "dispatch_delay_rate", bad_direction: "higher", target_type: "continuous", unit: "%" }
+  F10: { target_kpi: "transit_delay_rate", bad_direction: "higher", target_type: "continuous", unit: "%" }
+  F11: { target_kpi: "eta_accuracy", bad_direction: "lower", target_type: "continuous", unit: "%" }
+  F12: { target_kpi: "delivery_failure_rate", bad_direction: "higher", target_type: "continuous", unit: "%" }
+
+# 6. Model Trust & Reliability Floors
+model_reliability:
+  min_test_rows: 100
+  min_positive_test_cases: 10      # Required for imbalanced binary targets
+  classification:
+    min_balanced_accuracy: 65.0    # Protects against naive majority-class guessing
+    min_auc: 0.65
+    min_f1: 0.60
+    min_lift_over_majority: 1.15   # Must beat naive constant prediction by at least 15%
+  regression:
+    min_r2: 0.30
+    max_r2_suspicious: 0.98        # R2 > 0.98 on noisy operational data flags leakage suspicion
+    max_wmape: 35.0
+  max_feature_concentration: 0.60  # Feature concentration triggers warning; does NOT mark untrusted unless corr > 0.95
+  leakage_correlation_threshold: 0.95
+
+# 7. Data Quality & Minimum Sample Hygiene
+data_quality:
+  max_missing_pct: 10.0
+  min_sample_size: 50              # Below 50 rows flags small_sample
+
+# 8. Severity Threshold Factors (Relative distance from target or reference)
+severity:
+  critical_factor: 1.50            # >= 50% beyond SLA target
+  high_factor: 1.20                # >= 20% beyond SLA target
+  medium_factor: 1.00              # At or beyond SLA target
+
+# 9. Stage 2: Feature Interpreter Configuration
+interpreter:
+  min_importance_threshold: 0.05       # Minimum relative feature importance (5%) to report
+  top_drivers_limit: 5                 # Maximum number of global drivers to present
+  stability_min_agreement: 0.60       # Minimum ensemble agreement for high stability
+  leakage_correlation_threshold: 0.85  # Absolute correlation with target flagging leakage suspect
+  cross_solution_shared_threshold: 2   # Appears in >= 2 solutions to qualify as shared driver
+  unexplained_residual_cap_pct: 50.0   # If residual > 50% of gap, flag as partially unexplained
+

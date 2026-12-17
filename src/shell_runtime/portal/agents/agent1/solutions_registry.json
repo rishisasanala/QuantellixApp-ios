@@ -1,0 +1,1299 @@
+{
+  "solutions": {
+    "e1": {
+      "code": "E1",
+      "name": "Improve Sales Forecast",
+      "stage": "Sales Forecasting",
+      "target_column": "sales_quantity",
+      "target_aliases": [
+        "sales_quantity",
+        "sales_demand",
+        "order_demand",
+        "demand_quantity",
+        "forecast_sales_quantity",
+        "total_sales_quantity",
+        "historical_sales_quantity"
+      ],
+      "actionable_drivers": [
+        "discount_pct",
+        "units_sold",
+        "stock_on_hand",
+        "purchase_cost",
+        "lead_time_days",
+        "vendor_defect_rate"
+      ],
+      "context_drivers": [
+        "category",
+        "subcategory",
+        "brand",
+        "channel",
+        "store_id",
+        "dc_id",
+        "country",
+        "city",
+        "weekday",
+        "is_holiday"
+      ]
+    },
+    "e2": {
+      "code": "E2",
+      "name": "Minimize Forecast Variance",
+      "stage": "Sales Forecasting",
+      "target_column": "sales_forecast_error",
+      "target_aliases": [
+        "sales_forecast_error",
+        "forecast_error",
+        "forecast_variance",
+        "sales_variance_pct",
+        "actual_predicted_diff"
+      ],
+      "actionable_drivers": [
+        "discount_pct",
+        "units_sold",
+        "stock_on_hand",
+        "purchase_cost",
+        "lead_time_days",
+        "vendor_defect_rate"
+      ],
+      "context_drivers": [
+        "category",
+        "subcategory",
+        "brand",
+        "channel",
+        "store_id",
+        "dc_id",
+        "country",
+        "city",
+        "weekday",
+        "is_holiday"
+      ]
+    },
+    "e3": {
+      "code": "E3",
+      "name": "Reduce Stockouts",
+      "stage": "Demand Planning",
+      "target_column": "stock_out_flag",
+      "target_aliases": [
+        "stock_out_flag",
+        "stockout_flag",
+        "is_stockout_risk",
+        "stockout_risk",
+        "stockouts",
+        "is_stockout"
+      ],
+      "actionable_drivers": [
+        "stock_on_hand",
+        "lead_time_days",
+        "discount_pct",
+        "units_sold",
+        "promo_flag",
+        "is_reorder_required"
+      ],
+      "context_drivers": [
+        "category",
+        "subcategory",
+        "brand",
+        "channel",
+        "store_id",
+        "dc_id",
+        "country",
+        "city",
+        "weekday",
+        "is_holiday"
+      ]
+    },
+    "e4": {
+      "code": "E4",
+      "name": "Reduce Delivery Lead Time",
+      "stage": "Demand Planning",
+      "target_column": "lead_time_days",
+      "target_aliases": [
+        "lead_time_days",
+        "lead_time",
+        "delivery_lead_time",
+        "transit_days",
+        "delivery_days"
+      ],
+      "actionable_drivers": [
+        "vendor_defect_rate",
+        "stock_on_hand",
+        "purchase_cost",
+        "is_preferred_supplier",
+        "units_sold",
+        "discount_pct"
+      ],
+      "context_drivers": [
+        "category",
+        "subcategory",
+        "supplier_id",
+        "channel",
+        "dc_id",
+        "store_id",
+        "country",
+        "city",
+        "is_holiday"
+      ]
+    },
+    "e5": {
+      "code": "E5",
+      "name": "Reduce Margin Leakage",
+      "stage": "Demand Planning",
+      "target_column": "margin_leakage",
+      "target_aliases": [
+        "margin_leakage",
+        "weightage_list_price",
+        "margin_loss",
+        "discount_leakage",
+        "gross_margin_loss"
+      ],
+      "actionable_drivers": [
+        "discount_pct",
+        "promo_flag",
+        "list_price",
+        "purchase_cost",
+        "units_sold",
+        "margin_pct"
+      ],
+      "context_drivers": [
+        "category",
+        "subcategory",
+        "brand",
+        "channel",
+        "store_id",
+        "country",
+        "city",
+        "year",
+        "month"
+      ]
+    },
+    "e6": {
+      "code": "E6",
+      "name": "Reduce Inbound Defect Risk",
+      "stage": "Demand Planning",
+      "target_column": "is_high_defect_risk",
+      "target_aliases": [
+        "is_high_defect_risk",
+        "vendor_defect_rate",
+        "defect_risk",
+        "defect_rate",
+        "supplier_defect_rate",
+        "defect_pct"
+      ],
+      "actionable_drivers": [
+        "vendor_defect_rate",
+        "lead_time_days",
+        "purchase_cost",
+        "is_preferred_supplier",
+        "units_sold",
+        "stock_on_hand"
+      ],
+      "context_drivers": [
+        "supplier_id",
+        "category",
+        "subcategory",
+        "brand",
+        "dc_id",
+        "country",
+        "city",
+        "temperature",
+        "rain_mm"
+      ]
+    },
+    "e7": {
+      "code": "E7",
+      "name": "Reduce Purchase Cost",
+      "stage": "Procurement",
+      "target_column": "purchase_cost",
+      "target_aliases": [
+        "purchase_cost",
+        "unit_cost",
+        "unit_purchase_cost",
+        "cost_per_unit",
+        "po_unit_price"
+      ],
+      "actionable_drivers": [
+        "units_sold",
+        "discount_pct",
+        "list_price",
+        "is_preferred_supplier",
+        "stock_on_hand",
+        "lead_time_days"
+      ],
+      "context_drivers": [
+        "supplier_id",
+        "category",
+        "subcategory",
+        "brand",
+        "channel",
+        "country",
+        "city",
+        "year",
+        "month"
+      ]
+    },
+    "e8": {
+      "code": "E8",
+      "name": "Reduce Inventory Stockout Risk",
+      "stage": "Procurement",
+      "target_column": "is_reorder_required",
+      "target_aliases": [
+        "is_reorder_required",
+        "reorder_required",
+        "reorder_flag",
+        "reorder_trigger",
+        "needs_reorder"
+      ],
+      "actionable_drivers": [
+        "stock_on_hand",
+        "units_sold",
+        "lead_time_days",
+        "discount_pct",
+        "stock_out_flag",
+        "purchase_cost"
+      ],
+      "context_drivers": [
+        "category",
+        "subcategory",
+        "brand",
+        "store_id",
+        "dc_id",
+        "channel",
+        "country",
+        "weekday",
+        "is_holiday"
+      ]
+    },
+    "e9": {
+      "code": "E9",
+      "name": "Reduce Single-Source Supply Risk",
+      "stage": "Procurement",
+      "target_column": "is_preferred_supplier",
+      "target_aliases": [
+        "is_preferred_supplier",
+        "preferred_supplier",
+        "dual_sourcing_flag",
+        "vendor_diversified",
+        "supplier_risk_flag"
+      ],
+      "actionable_drivers": [
+        "vendor_defect_rate",
+        "lead_time_days",
+        "purchase_cost",
+        "units_sold",
+        "stock_on_hand",
+        "is_po_compliant"
+      ],
+      "context_drivers": [
+        "supplier_id",
+        "category",
+        "subcategory",
+        "brand",
+        "dc_id",
+        "country",
+        "city",
+        "year"
+      ]
+    },
+    "e10": {
+      "code": "E10",
+      "name": "Reduce Non-Compliant PO Risk Rate",
+      "stage": "Procurement",
+      "target_column": "is_po_compliant",
+      "target_aliases": [
+        "is_po_compliant",
+        "po_compliant",
+        "po_compliance",
+        "compliant_po_flag",
+        "is_compliant"
+      ],
+      "actionable_drivers": [
+        "purchase_cost",
+        "vendor_defect_rate",
+        "lead_time_days",
+        "discount_pct",
+        "is_preferred_supplier",
+        "units_sold"
+      ],
+      "context_drivers": [
+        "supplier_id",
+        "category",
+        "subcategory",
+        "brand",
+        "dc_id",
+        "channel",
+        "country",
+        "city",
+        "year"
+      ]
+    },
+    "s1": {
+      "code": "S1",
+      "name": "Increase On-Time Orders",
+      "stage": "Service Delivery",
+      "target_column": "is_on_time",
+      "target_aliases": [
+        "is_on_time",
+        "on_time",
+        "delivery_status",
+        "on_time_flag",
+        "ontime"
+      ],
+      "actionable_drivers": [
+        "shipping_method",
+        "warehouse_location",
+        "order_priority",
+        "shipping_country",
+        "discount_percent"
+      ],
+      "context_drivers": [
+        "category",
+        "brand",
+        "country",
+        "city",
+        "is_weekend",
+        "order_month"
+      ]
+    },
+    "s2": {
+      "code": "S2",
+      "name": "Reduce Fraudulent Orders",
+      "stage": "Fraud Prevention",
+      "target_column": "is_fraud",
+      "target_aliases": [
+        "is_fraud",
+        "fraud_flag"
+      ],
+      "actionable_drivers": [
+        "fraud_risk_score",
+        "address_validation_fail",
+        "payment_method",
+        "installment_plan",
+        "total_price_usd",
+        "discount_percent",
+        "device_type"
+      ],
+      "context_drivers": [
+        "country",
+        "traffic_source",
+        "coupon_used",
+        "customer_loyalty_score",
+        "session_duration_minutes"
+      ]
+    },
+    "s3": {
+      "code": "S3",
+      "name": "Reduce Support Tickets",
+      "stage": "Customer Experience",
+      "target_column": "support_ticket_created",
+      "target_aliases": [
+        "support_ticket_created",
+        "ticket_created",
+        "support_ticket",
+        "is_ticket",
+        "wismo_risk_true"
+      ],
+      "actionable_drivers": [
+        "is_on_time",
+        "lead_time_days",
+        "delivery_days",
+        "promised_delivery_days",
+        "shipping_method",
+        "discount_percent",
+        "shipping_cost_usd",
+        "total_price_usd"
+      ],
+      "context_drivers": [
+        "category",
+        "customer_segment",
+        "warehouse_location",
+        "country",
+        "device_type"
+      ]
+    },
+    "s4": {
+      "code": "S4",
+      "name": "Reduce Product Returns",
+      "stage": "Returns Management",
+      "target_column": "is_returned",
+      "target_aliases": [
+        "is_returned",
+        "returned",
+        "return_flag",
+        "return_reason",
+        "order_status"
+      ],
+      "actionable_drivers": [
+        "is_on_time",
+        "support_ticket_created",
+        "lead_time_days",
+        "unit_price_usd",
+        "quantity",
+        "discount_percent",
+        "shipping_method",
+        "delivery_days"
+      ],
+      "context_drivers": [
+        "category",
+        "brand",
+        "customer_segment",
+        "customer_loyalty_score",
+        "product_rating_avg"
+      ]
+    },
+    "s5": {
+      "code": "S5",
+      "name": "Reduce Payment Failures",
+      "stage": "Payment Processing",
+      "target_column": "payment_failed",
+      "target_aliases": [
+        "payment_failed",
+        "payment_status",
+        "is_payment_failed",
+        "failed_payment",
+        "payment_declined"
+      ],
+      "actionable_drivers": [
+        "payment_method",
+        "total_price_usd",
+        "installment_plan",
+        "discount_percent",
+        "device_type"
+      ],
+      "context_drivers": [
+        "country",
+        "currency",
+        "customer_loyalty_score",
+        "operating_system",
+        "traffic_source"
+      ]
+    },
+    "f1": {
+      "code": "F1",
+      "name": "Reduce Order Failure Rate",
+      "stage": "Order Fulfillment",
+      "target_column": "order_failure",
+      "target_aliases": [
+        "order_failure",
+        "order_acceptance",
+        "is_order_accepted",
+        "order_status",
+        "customer_order_status"
+      ],
+      "actionable_drivers": [
+        "total_price_usd",
+        "customer_loyalty_score",
+        "payment_method",
+        "fraud_risk_score",
+        "order_priority"
+      ],
+      "context_drivers": [
+        "customer_segment",
+        "country",
+        "device_type",
+        "order_status",
+        "channel"
+      ]
+    },
+    "f2": {
+      "code": "F2",
+      "name": "Reduce Order Rejection Rate",
+      "stage": "Order Fulfillment",
+      "target_column": "order_rejection",
+      "target_aliases": [
+        "order_rejection",
+        "order_validation",
+        "is_valid",
+        "validation_status",
+        "address_validation_fail"
+      ],
+      "actionable_drivers": [
+        "address_validation_fail",
+        "po_box_flag",
+        "gift_order",
+        "total_price_usd",
+        "order_priority"
+      ],
+      "context_drivers": [
+        "shipping_country",
+        "device_type",
+        "customer_segment",
+        "city",
+        "channel"
+      ]
+    },
+    "f3": {
+      "code": "F3",
+      "name": "Reduce Payment Failure Rate",
+      "stage": "Order Fulfillment",
+      "target_column": "payment_failure",
+      "target_aliases": [
+        "payment_failure",
+        "payment_verification",
+        "payment_success",
+        "payment_status",
+        "payment_failed"
+      ],
+      "actionable_drivers": [
+        "payment_method",
+        "payment_retry_count",
+        "fraud_risk_score",
+        "installment_plan",
+        "total_price_usd"
+      ],
+      "context_drivers": [
+        "currency",
+        "country",
+        "customer_segment",
+        "device_type",
+        "payment_status"
+      ]
+    },
+    "f4": {
+      "code": "F4",
+      "name": "Reduce Allocation Failure Rate",
+      "stage": "Order Fulfillment",
+      "target_column": "allocation_failure",
+      "target_aliases": [
+        "allocation_failure",
+        "inventory_allocation",
+        "allocation_status",
+        "stock_covers_order",
+        "stock_out_flag"
+      ],
+      "actionable_drivers": [
+        "stock_quantity",
+        "stock_on_hand",
+        "quantity",
+        "warehouse_location",
+        "order_priority"
+      ],
+      "context_drivers": [
+        "category",
+        "brand",
+        "dc_id",
+        "store_id",
+        "country"
+      ]
+    },
+    "f5": {
+      "code": "F5",
+      "name": "Reduce Reservation Failure Rate",
+      "stage": "Order Fulfillment",
+      "target_column": "reservation_failure",
+      "target_aliases": [
+        "reservation_failure",
+        "inventory_reservation",
+        "reservation_status",
+        "stock_reserved"
+      ],
+      "actionable_drivers": [
+        "stock_on_hand",
+        "safety_stock_buffer",
+        "quantity",
+        "warehouse_location",
+        "order_priority"
+      ],
+      "context_drivers": [
+        "category",
+        "brand",
+        "dc_id",
+        "store_id",
+        "country"
+      ]
+    },
+    "f6": {
+      "code": "F6",
+      "name": "Reduce Picking Delay",
+      "stage": "Warehouse Fulfillment",
+      "target_column": "picking_delay",
+      "target_aliases": [
+        "picking_delay",
+        "picking_timeliness",
+        "picking_status",
+        "pick_status",
+        "is_on_time"
+      ],
+      "actionable_drivers": [
+        "quantity",
+        "warehouse_location",
+        "order_priority",
+        "ship_cutoff_missed",
+        "shipping_method"
+      ],
+      "context_drivers": [
+        "category",
+        "weekday",
+        "is_weekend",
+        "is_peak_season",
+        "dc_id"
+      ]
+    },
+    "f7": {
+      "code": "F7",
+      "name": "Reduce Packing Delay",
+      "stage": "Warehouse Fulfillment",
+      "target_column": "packing_delay",
+      "target_aliases": [
+        "packing_delay",
+        "packing_timeliness",
+        "packing_status",
+        "pack_status"
+      ],
+      "actionable_drivers": [
+        "quantity",
+        "gift_order",
+        "warehouse_location",
+        "shipping_method",
+        "order_priority"
+      ],
+      "context_drivers": [
+        "category",
+        "subcategory",
+        "is_peak_season",
+        "city",
+        "country"
+      ]
+    },
+    "f8": {
+      "code": "F8",
+      "name": "Reduce Quality Failure Rate",
+      "stage": "Warehouse Fulfillment",
+      "target_column": "quality_failure",
+      "target_aliases": [
+        "quality_failure",
+        "quality_inspection",
+        "quality_inspection_status",
+        "qc_status",
+        "is_high_defect_risk"
+      ],
+      "actionable_drivers": [
+        "vendor_defect_rate",
+        "product_rating_avg",
+        "size_sensitive_category",
+        "warehouse_location",
+        "order_priority"
+      ],
+      "context_drivers": [
+        "category",
+        "brand",
+        "supplier_id",
+        "country",
+        "product_id"
+      ]
+    },
+    "f9": {
+      "code": "F9",
+      "name": "Reduce Dispatch Delay",
+      "stage": "Order Fulfillment",
+      "target_column": "dispatch_delay",
+      "target_aliases": [
+        "dispatch_delay",
+        "dispatch_timeliness",
+        "dispatch_status",
+        "ship_cutoff_missed"
+      ],
+      "actionable_drivers": [
+        "ship_cutoff_missed",
+        "shipping_method",
+        "warehouse_location",
+        "order_priority",
+        "delivery_days"
+      ],
+      "context_drivers": [
+        "weekday",
+        "is_weekend",
+        "is_peak_season",
+        "shipping_country",
+        "carrier_on_time_rate"
+      ]
+    },
+    "f10": {
+      "code": "F10",
+      "name": "Reduce Transit Delay",
+      "stage": "Logistics & Transport",
+      "target_column": "transit_delay",
+      "target_aliases": [
+        "transit_delay",
+        "transit_timeliness",
+        "transit_status",
+        "delivery_status",
+        "lane_delay_rate"
+      ],
+      "actionable_drivers": [
+        "shipping_method",
+        "lane_delay_rate",
+        "carrier_on_time_rate",
+        "delivery_days",
+        "shipping_cost_usd"
+      ],
+      "context_drivers": [
+        "shipping_country",
+        "international_shipping",
+        "rain_mm",
+        "temperature",
+        "is_peak_season"
+      ]
+    },
+    "f11": {
+      "code": "F11",
+      "name": "Improve ETA Accuracy",
+      "stage": "Logistics & Transport",
+      "target_column": "eta_accuracy",
+      "target_aliases": [
+        "eta_accuracy",
+        "eta_status",
+        "promised_delivery_days"
+      ],
+      "actionable_drivers": [
+        "promised_delivery_days",
+        "delivery_days",
+        "shipping_method",
+        "carrier_on_time_rate",
+        "prior_wismo_rate"
+      ],
+      "context_drivers": [
+        "shipping_country",
+        "city",
+        "wismo_risk_true",
+        "order_priority",
+        "channel"
+      ]
+    },
+    "f12": {
+      "code": "F12",
+      "name": "Reduce Delivery Failure Rate",
+      "stage": "Logistics & Transport",
+      "target_column": "delivery_failure",
+      "target_aliases": [
+        "delivery_failure",
+        "delivery_completion",
+        "delivery_status",
+        "is_on_time",
+        "order_status"
+      ],
+      "actionable_drivers": [
+        "shipping_method",
+        "delivery_days",
+        "promised_delivery_days",
+        "is_on_time",
+        "address_validation_fail"
+      ],
+      "context_drivers": [
+        "shipping_country",
+        "city",
+        "delivery_status",
+        "order_status",
+        "customer_segment"
+      ]
+    },
+    "g1": {
+      "code": "G1",
+      "name": "Conversion",
+      "stage": "Get Order",
+      "target_column": "is_buyer",
+      "target_aliases": [
+        "is_buyer"
+      ],
+      "actionable_drivers": [
+        "addToCarts",
+        "checkouts",
+        "userEngagementDuration",
+        "averageSessionDuration",
+        "percentScrolled",
+        "eventsPerSession",
+        "itemsAddedToCart",
+        "engagedSessions",
+        "views",
+        "bounceRate",
+        "engagementRate",
+        "keyEvents",
+        "itemsViewed",
+        "quantity",
+        "discount_percent",
+        "total_price_usd",
+        "customer_loyalty_score",
+        "traffic_source",
+        "device_type"
+      ],
+      "context_drivers": [
+        "sessionSourceMedium",
+        "sessionPrimaryChannelGroup",
+        "deviceCategory",
+        "operatingSystem",
+        "returningUsers",
+        "customer_segment",
+        "category",
+        "country",
+        "city",
+        "channel"
+      ]
+    },
+    "g2": {
+      "code": "G2",
+      "name": "Revenue",
+      "stage": "Get Order",
+      "target_column": "totalrevenue",
+      "target_aliases": [
+        "totalrevenue"
+      ],
+      "actionable_drivers": [
+        "addToCarts",
+        "checkouts",
+        "userEngagementDuration",
+        "averageSessionDuration",
+        "percentScrolled",
+        "eventsPerSession",
+        "itemsAddedToCart",
+        "engagedSessions",
+        "views",
+        "bounceRate",
+        "engagementRate",
+        "keyEvents",
+        "itemsViewed",
+        "quantity",
+        "discount_percent",
+        "total_price_usd",
+        "customer_loyalty_score",
+        "traffic_source",
+        "device_type"
+      ],
+      "context_drivers": [
+        "sessionSourceMedium",
+        "sessionPrimaryChannelGroup",
+        "deviceCategory",
+        "operatingSystem",
+        "returningUsers",
+        "customer_segment",
+        "category",
+        "country",
+        "city",
+        "channel"
+      ]
+    },
+    "g3": {
+      "code": "G3",
+      "name": "Skip discounts for loyal buyers",
+      "stage": "Get Order",
+      "target_column": "is_full_price_buyer",
+      "target_aliases": [
+        "is_full_price_buyer"
+      ],
+      "actionable_drivers": [
+        "addToCarts",
+        "checkouts",
+        "userEngagementDuration",
+        "averageSessionDuration",
+        "percentScrolled",
+        "eventsPerSession",
+        "itemsAddedToCart",
+        "engagedSessions",
+        "views",
+        "bounceRate",
+        "engagementRate",
+        "keyEvents",
+        "itemsViewed",
+        "quantity",
+        "discount_percent",
+        "total_price_usd",
+        "customer_loyalty_score",
+        "traffic_source",
+        "device_type"
+      ],
+      "context_drivers": [
+        "sessionSourceMedium",
+        "sessionPrimaryChannelGroup",
+        "deviceCategory",
+        "operatingSystem",
+        "returningUsers",
+        "customer_segment",
+        "category",
+        "country",
+        "city",
+        "channel"
+      ]
+    },
+    "g4": {
+      "code": "G4",
+      "name": "Who will buy again",
+      "stage": "Get Order",
+      "target_column": "is_repeat_buyer",
+      "target_aliases": [
+        "is_repeat_buyer"
+      ],
+      "actionable_drivers": [
+        "addToCarts",
+        "checkouts",
+        "userEngagementDuration",
+        "averageSessionDuration",
+        "percentScrolled",
+        "eventsPerSession",
+        "itemsAddedToCart",
+        "engagedSessions",
+        "views",
+        "bounceRate",
+        "engagementRate",
+        "keyEvents",
+        "itemsViewed",
+        "quantity",
+        "discount_percent",
+        "total_price_usd",
+        "customer_loyalty_score",
+        "traffic_source",
+        "device_type"
+      ],
+      "context_drivers": [
+        "sessionSourceMedium",
+        "sessionPrimaryChannelGroup",
+        "deviceCategory",
+        "operatingSystem",
+        "returningUsers",
+        "customer_segment",
+        "category",
+        "country",
+        "city",
+        "channel"
+      ]
+    },
+    "g5": {
+      "code": "G5",
+      "name": "Best first product to push",
+      "stage": "Get Order",
+      "target_column": "is_high_ltv",
+      "target_aliases": [
+        "is_high_ltv"
+      ],
+      "actionable_drivers": [
+        "addToCarts",
+        "checkouts",
+        "userEngagementDuration",
+        "averageSessionDuration",
+        "percentScrolled",
+        "eventsPerSession",
+        "itemsAddedToCart",
+        "engagedSessions",
+        "views",
+        "bounceRate",
+        "engagementRate",
+        "keyEvents",
+        "itemsViewed",
+        "quantity",
+        "discount_percent",
+        "total_price_usd",
+        "customer_loyalty_score",
+        "traffic_source",
+        "device_type"
+      ],
+      "context_drivers": [
+        "sessionSourceMedium",
+        "sessionPrimaryChannelGroup",
+        "deviceCategory",
+        "operatingSystem",
+        "returningUsers",
+        "customer_segment",
+        "category",
+        "country",
+        "city",
+        "channel"
+      ]
+    },
+    "g6": {
+      "code": "G6",
+      "name": "Rank what will sell",
+      "stage": "Get Order",
+      "target_column": "itemsPurchased_future",
+      "target_aliases": [
+        "itemsPurchased_future"
+      ],
+      "actionable_drivers": [
+        "addToCarts",
+        "checkouts",
+        "userEngagementDuration",
+        "averageSessionDuration",
+        "percentScrolled",
+        "eventsPerSession",
+        "itemsAddedToCart",
+        "engagedSessions",
+        "views",
+        "bounceRate",
+        "engagementRate",
+        "keyEvents",
+        "itemsViewed",
+        "quantity",
+        "discount_percent",
+        "total_price_usd",
+        "customer_loyalty_score",
+        "traffic_source",
+        "device_type"
+      ],
+      "context_drivers": [
+        "sessionSourceMedium",
+        "sessionPrimaryChannelGroup",
+        "deviceCategory",
+        "operatingSystem",
+        "returningUsers",
+        "customer_segment",
+        "category",
+        "country",
+        "city",
+        "channel"
+      ]
+    },
+    "g7": {
+      "code": "G7",
+      "name": "Win back gone quiet",
+      "stage": "Get Order",
+      "target_column": "is_churned",
+      "target_aliases": [
+        "is_churned"
+      ],
+      "actionable_drivers": [
+        "addToCarts",
+        "checkouts",
+        "userEngagementDuration",
+        "averageSessionDuration",
+        "percentScrolled",
+        "eventsPerSession",
+        "itemsAddedToCart",
+        "engagedSessions",
+        "views",
+        "bounceRate",
+        "engagementRate",
+        "keyEvents",
+        "itemsViewed",
+        "quantity",
+        "discount_percent",
+        "total_price_usd",
+        "customer_loyalty_score",
+        "traffic_source",
+        "device_type"
+      ],
+      "context_drivers": [
+        "sessionSourceMedium",
+        "sessionPrimaryChannelGroup",
+        "deviceCategory",
+        "operatingSystem",
+        "returningUsers",
+        "customer_segment",
+        "category",
+        "country",
+        "city",
+        "channel"
+      ]
+    },
+    "g8": {
+      "code": "G8",
+      "name": "Promo only when it works",
+      "stage": "Get Order",
+      "target_column": "promotion_sensitivity",
+      "target_aliases": [
+        "promotion_sensitivity"
+      ],
+      "actionable_drivers": [
+        "addToCarts",
+        "checkouts",
+        "userEngagementDuration",
+        "averageSessionDuration",
+        "percentScrolled",
+        "eventsPerSession",
+        "itemsAddedToCart",
+        "engagedSessions",
+        "views",
+        "bounceRate",
+        "engagementRate",
+        "keyEvents",
+        "itemsViewed",
+        "quantity",
+        "discount_percent",
+        "total_price_usd",
+        "customer_loyalty_score",
+        "traffic_source",
+        "device_type"
+      ],
+      "context_drivers": [
+        "sessionSourceMedium",
+        "sessionPrimaryChannelGroup",
+        "deviceCategory",
+        "operatingSystem",
+        "returningUsers",
+        "customer_segment",
+        "category",
+        "country",
+        "city",
+        "channel"
+      ]
+    },
+    "g9": {
+      "code": "G9",
+      "name": "Right day to remind",
+      "stage": "Get Order",
+      "target_column": "days_until_next_purchase",
+      "target_aliases": [
+        "days_until_next_purchase"
+      ],
+      "actionable_drivers": [
+        "addToCarts",
+        "checkouts",
+        "userEngagementDuration",
+        "averageSessionDuration",
+        "percentScrolled",
+        "eventsPerSession",
+        "itemsAddedToCart",
+        "engagedSessions",
+        "views",
+        "bounceRate",
+        "engagementRate",
+        "keyEvents",
+        "itemsViewed",
+        "quantity",
+        "discount_percent",
+        "total_price_usd",
+        "customer_loyalty_score",
+        "traffic_source",
+        "device_type"
+      ],
+      "context_drivers": [
+        "sessionSourceMedium",
+        "sessionPrimaryChannelGroup",
+        "deviceCategory",
+        "operatingSystem",
+        "returningUsers",
+        "customer_segment",
+        "category",
+        "country",
+        "city",
+        "channel"
+      ]
+    },
+    "g10": {
+      "code": "G10",
+      "name": "Monitoring visitors activity",
+      "stage": "Get Order",
+      "target_column": "is_low_activity",
+      "target_aliases": [
+        "is_low_activity"
+      ],
+      "actionable_drivers": [
+        "addToCarts",
+        "checkouts",
+        "userEngagementDuration",
+        "averageSessionDuration",
+        "percentScrolled",
+        "eventsPerSession",
+        "itemsAddedToCart",
+        "engagedSessions",
+        "views",
+        "bounceRate",
+        "engagementRate",
+        "keyEvents",
+        "itemsViewed",
+        "quantity",
+        "discount_percent",
+        "total_price_usd",
+        "customer_loyalty_score",
+        "traffic_source",
+        "device_type"
+      ],
+      "context_drivers": [
+        "sessionSourceMedium",
+        "sessionPrimaryChannelGroup",
+        "deviceCategory",
+        "operatingSystem",
+        "returningUsers",
+        "customer_segment",
+        "category",
+        "country",
+        "city",
+        "channel"
+      ]
+    }
+  },
+  "stage_feature_hints": {
+    "F1": [
+      "order_value",
+      "average_order_value",
+      "customer_order_history",
+      "payment_method_risk",
+      "items_per_order",
+      "days_since_last_order",
+      "quantity"
+    ],
+    "F2": [
+      "missing_required_fields",
+      "address_match_score",
+      "duplicate_order_signal",
+      "product_catalog_mismatch",
+      "customer_verification_flag"
+    ],
+    "F3": [
+      "fraud_risk_score",
+      "card_issuer_decline_rate",
+      "gateway_response_time",
+      "billing_shipping_mismatch",
+      "retry_count"
+    ],
+    "F4": [
+      "warehouse_stock_level",
+      "distance_to_delivery_zone",
+      "warehouse_capacity_utilization",
+      "product_availability_score",
+      "order_split_likelihood"
+    ],
+    "F5": [
+      "reservation_hold_duration",
+      "concurrent_demand_on_product",
+      "safety_stock_buffer",
+      "channel_priority",
+      "expiry_window"
+    ],
+    "F6": [
+      "picker_workload_staffing",
+      "quality_check_failure_history",
+      "pack_station_queue_length",
+      "item_fragility_handling_class",
+      "shift_time_of_day"
+    ],
+    "F7": [
+      "pack_station_queue_length",
+      "item_fragility_handling_class",
+      "shipment_weight",
+      "dock_bay_congestion",
+      "cutoff_time_compliance"
+    ],
+    "F8": [
+      "quality_check_failure_history",
+      "product_ref",
+      "item_fragility",
+      "catalog_mismatch_rate",
+      "product_availability_score"
+    ],
+    "F9": [
+      "dock_bay_congestion",
+      "cutoff_time_compliance",
+      "shipment_weight_volume",
+      "carrier_capacity_available",
+      "route_distance_traffic_index"
+    ],
+    "F10": [
+      "carrier_on_time_history",
+      "carrier_transit_history",
+      "route_distance_traffic_index",
+      "weather_seasonal_disruption",
+      "hub_transfer_count",
+      "vehicle_utilization"
+    ],
+    "F11": [
+      "gps_ping_frequency_gaps",
+      "predicted_vs_planned_eta_delta",
+      "route_exception_flags",
+      "scan_checkpoint_completeness",
+      "carrier_reporting_latency"
+    ],
+    "F12": [
+      "address_accuracy_geocoding",
+      "prior_failed_attempt_history",
+      "delivery_window_compliance",
+      "recipient_availability_signal",
+      "driver_route_density"
+    ]
+  }
+}

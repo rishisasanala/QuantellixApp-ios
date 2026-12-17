@@ -1,0 +1,197 @@
+# Default Financial Assumptions & Dollar Exposure Valuation Rules
+config_version: "1.0.0"
+
+# Operational Enterprise Baseline Defaults (Used if customer does not override)
+defaults:
+  average_order_value_usd: 125.0
+  annual_order_volume: 240000
+  holding_cost_rate_annual: 0.22         # 22% of inventory value per year
+  daily_holding_cost_per_sku_usd: 3.80
+  scrap_warranty_cost_per_defect_usd: 450.0
+  expedited_shipping_penalty_per_order_usd: 65.0
+  billing_discrepancy_leakage_rate: 0.018 # 1.8% of invoiced volume
+
+# Benchmark Annual Impact Ceilings (Corresponds to existing FINANCIAL_MAP in views.py)
+solution_financial_map:
+  E1:
+    annual_usd: 620000.0
+    reason: "recovered unfulfilled sales demand through accurate replenishment"
+    overlap_group: "sales_demand"
+  E2:
+    annual_usd: 485000.0
+    reason: "eliminated buffer inventory waste and bullwhip distortion"
+    overlap_group: "sales_demand"
+  E3:
+    annual_usd: 820000.0
+    reason: "recovered stockout revenue & freed locked working capital"
+    overlap_group: "fulfillment_stockouts"
+  E4:
+    annual_usd: 210000.0
+    reason: "downstream distribution buffer holding cost reduction"
+    overlap_group: "fulfillment_lead_time"
+  E5:
+    annual_usd: 252000.0
+    reason: "eliminated off-invoice deductions and logistics margin leakage"
+    overlap_group: "financial_margin"
+  E6:
+    annual_usd: 340000.0
+    reason: "prevented component scrap and warranty failure chargebacks"
+    overlap_group: "procurement_quality"
+  E7:
+    annual_usd: 380000.0
+    reason: "consolidated volume procurement savings and vendor pricing tiers"
+    overlap_group: "procurement_cost"
+  E8:
+    annual_usd: 290000.0
+    reason: "avoided emergency air-freight logistics and stockout reorder fees"
+    overlap_group: "fulfillment_stockouts"
+  E9:
+    annual_usd: 450000.0
+    reason: "single-source supply chain disruption avoidance insurance value"
+    overlap_group: "procurement_risk"
+  E10:
+    annual_usd: 240000.0
+    reason: "recovered billing discrepancies and non-compliant invoice leakage"
+    overlap_group: "financial_margin"
+  # Get Order Solutions (G1 - G10)
+  G1:
+    annual_usd: 750000.0
+    reason: "captured lost checkout conversion and recovered abandoned carts"
+    overlap_group: "order_conversion"
+  G2:
+    annual_usd: 880000.0
+    reason: "increased average order value and revenue per visitor"
+    overlap_group: "order_conversion"
+  G3:
+    annual_usd: 420000.0
+    reason: "preserved full-price margin by restricting unnecessary discounts"
+    overlap_group: "customer_retention"
+  G4:
+    annual_usd: 560000.0
+    reason: "expanded repeat buyer cohort and accelerated second-order conversion"
+    overlap_group: "customer_retention"
+  G5:
+    annual_usd: 690000.0
+    reason: "boosted high-lifetime-value customer acquisition and retention"
+    overlap_group: "customer_retention"
+  G6:
+    annual_usd: 510000.0
+    reason: "optimized high-demand SKU allocation and prevented catalog stockouts"
+    overlap_group: "demand_fulfillment"
+  G7:
+    annual_usd: 630000.0
+    reason: "mitigated customer churn and recovered at-risk buyer accounts"
+    overlap_group: "churn_risk"
+  G8:
+    annual_usd: 350000.0
+    reason: "targeted promotional discounting strictly to discount-sensitive shoppers"
+    overlap_group: "customer_retention"
+  G9:
+    annual_usd: 480000.0
+    reason: "timed repurchase reminders to match customer reorder cycles"
+    overlap_group: "customer_retention"
+  G10:
+    annual_usd: 390000.0
+    reason: "re-engaged quiet visitors and prevented session bounce"
+    overlap_group: "churn_risk"
+  # Service Order Solutions (S1 - S5)
+  S1:
+    annual_usd: 920000.0
+    reason: "reduced carrier penalty fees and customer compensation for late deliveries"
+    overlap_group: "service_delivery"
+  S2:
+    annual_usd: 680000.0
+    reason: "blocked fraudulent chargebacks and prevented fulfillment resource waste"
+    overlap_group: "service_risk"
+  S3:
+    annual_usd: 540000.0
+    reason: "reduced support ticket resolution costs and churn from poor CSAT"
+    overlap_group: "service_quality"
+  S4:
+    annual_usd: 760000.0
+    reason: "eliminated reverse logistics cost and restocking expenses from returns"
+    overlap_group: "service_quality"
+  S5:
+    annual_usd: 430000.0
+    reason: "recovered abandoned high-intent orders blocked by payment gateway failures"
+    overlap_group: "service_risk"
+  # Fulfillment Order Solutions (F1 - F12)
+  F1:
+    annual_usd: 310000.0
+    reason: "reduced order rejection costs and recovered revenue from declined orders"
+    overlap_group: "fulfillment_gate"
+  F2:
+    annual_usd: 280000.0
+    reason: "prevented downstream rework from invalid order data flowing into fulfillment"
+    overlap_group: "fulfillment_gate"
+  F3:
+    annual_usd: 490000.0
+    reason: "recovered revenue lost to payment authorization failures and retry gaps"
+    overlap_group: "fulfillment_gate"
+  F4:
+    annual_usd: 370000.0
+    reason: "reduced cross-DC transfer costs from inaccurate inventory allocation"
+    overlap_group: "fulfillment_warehouse"
+  F5:
+    annual_usd: 320000.0
+    reason: "eliminated stockout losses caused by reservation contention failures"
+    overlap_group: "fulfillment_warehouse"
+  F6:
+    annual_usd: 410000.0
+    reason: "reduced warehouse overtime and expedited pick cycle costs"
+    overlap_group: "fulfillment_warehouse"
+  F7:
+    annual_usd: 350000.0
+    reason: "eliminated packing station bottleneck costs and packaging waste"
+    overlap_group: "fulfillment_warehouse"
+  F8:
+    annual_usd: 290000.0
+    reason: "prevented defect escapes that trigger return and re-pick costs"
+    overlap_group: "fulfillment_warehouse"
+  F9:
+    annual_usd: 460000.0
+    reason: "eliminated carrier cutoff miss penalties and next-day shipping premium costs"
+    overlap_group: "fulfillment_dispatch"
+  F10:
+    annual_usd: 530000.0
+    reason: "reduced transit delay customer compensation and carrier SLA penalty costs"
+    overlap_group: "fulfillment_dispatch"
+  F11:
+    annual_usd: 240000.0
+    reason: "reduced failed delivery attempts from inaccurate ETA and recipient mis-scheduling"
+    overlap_group: "fulfillment_last_mile"
+  F12:
+    annual_usd: 580000.0
+    reason: "eliminated re-delivery costs and customer attrition from last-mile failures"
+    overlap_group: "fulfillment_last_mile"
+
+# Overlap Deduplication Rules
+# When multiple solutions in the same group are executed, deduct overlap to avoid double-counting benefits
+overlap_deduplication:
+  fulfillment_stockouts:
+    solutions: ["E3", "E8"]
+    discount_factor: 0.35 # 35% overlap between E3 lost sales and E8 expedited reorders
+  sales_demand:
+    solutions: ["E1", "E2"]
+    discount_factor: 0.40 # 40% overlap between forecast accuracy and forecast error
+  financial_margin:
+    solutions: ["E5", "E10"]
+    discount_factor: 0.25 # 25% overlap between margin leakage and billing compliance
+  fulfillment_warehouse:
+    solutions: ["F4", "F5", "F6", "F7", "F8"]
+    discount_factor: 0.30 # 30% overlap between warehouse stage solutions
+  fulfillment_gate:
+    solutions: ["F1", "F2", "F3"]
+    discount_factor: 0.35 # 35% overlap between order gate solutions
+  fulfillment_dispatch:
+    solutions: ["F9", "F10"]
+    discount_factor: 0.25 # 25% overlap between dispatch and transit delays
+  fulfillment_last_mile:
+    solutions: ["F11", "F12"]
+    discount_factor: 0.30 # 30% overlap between ETA and last-mile failure
+  service_risk:
+    solutions: ["S2", "S5"]
+    discount_factor: 0.20 # 20% overlap between fraud and payment failure
+  service_quality:
+    solutions: ["S3", "S4"]
+    discount_factor: 0.25 # 25% overlap between CSAT and returns

@@ -1,0 +1,326 @@
+# Semantic Glossary: Mapping technical column names to business-grade terminology
+config_version: "1.0.0"
+
+terms:
+  safety_stock_days:
+    business_label: "Safety Stock Buffer"
+    unit: "days"
+    controllable: true
+    desired_direction: "down"
+    description: "Days of safety inventory held in warehouse distribution centers to protect against unexpected surges."
+    solution_tags: ["E3", "E4", "E8"]
+
+  reorder_point:
+    business_label: "Inventory Reorder Point"
+    unit: "units"
+    controllable: true
+    desired_direction: "up"
+    description: "Minimum inventory threshold that triggers replenishment procurement."
+    solution_tags: ["E3", "E8"]
+
+  lead_time_variance:
+    business_label: "Supplier Lead Time Variance"
+    unit: "days"
+    controllable: true
+    desired_direction: "down"
+    description: "Standard deviation of shipment transit times from order release to dock delivery."
+    solution_tags: ["E4", "E9"]
+
+  carrier_rating:
+    business_label: "Carrier Performance Rating"
+    unit: "score"
+    controllable: true
+    desired_direction: "up"
+    description: "SLA compliance and on-time performance rating of contracted freight logistics carriers."
+    solution_tags: ["E4"]
+
+  vendor_single_source_ratio:
+    business_label: "Single-Source Vendor Reliance"
+    unit: "%"
+    controllable: true
+    desired_direction: "down"
+    description: "Percentage of component volume sourced from a single supplier without a secondary contracted backup."
+    solution_tags: ["E9", "E6"]
+
+  moq_units_ratio:
+    business_label: "Batch Order Sizing Ratio (MOQ)"
+    unit: "ratio"
+    controllable: true
+    desired_direction: "down"
+    description: "Ratio of vendor minimum order quantity constraints to average monthly unit consumption."
+    solution_tags: ["E7", "E8"]
+
+  customs_buffer_days:
+    business_label: "Customs Clearance Contingency Buffer"
+    unit: "days"
+    controllable: true
+    desired_direction: "up"
+    description: "Buffer days built into cross-border fulfillment timelines to absorb import/export inspections."
+    solution_tags: ["E4", "E10"]
+
+  is_preferred_supplier:
+    business_label: "Preferred Supplier Contract Allocation"
+    unit: "%"
+    controllable: true
+    desired_direction: "up"
+    description: "Share of order transactions allocated to audited, master-contracted suppliers."
+    solution_tags: ["E9", "E7"]
+
+  is_po_compliant:
+    business_label: "Purchase Order Compliance Rate"
+    unit: "%"
+    controllable: true
+    desired_direction: "up"
+    description: "Percentage of procurement transactions adhering to corporate approved pricing schedules and catalogs."
+    solution_tags: ["E10"]
+
+  stock_out_flag:
+    business_label: "Stockout Incidence Frequency"
+    unit: "%"
+    controllable: false
+    desired_direction: "down"
+    description: "Occurrence of unfulfilled customer orders due to exhausted distribution inventory."
+    solution_tags: ["E3"]
+
+  lead_time_days:
+    business_label: "Delivery Lead Time"
+    unit: "days"
+    controllable: false
+    desired_direction: "down"
+    description: "Elapsed calendar days between customer purchase order confirmation and final destination delivery."
+    solution_tags: ["E4"]
+
+  margin_leakage:
+    business_label: "Gross Margin Leakage"
+    unit: "%"
+    controllable: false
+    desired_direction: "down"
+    description: "Percentage of gross profit lost to emergency shipping, off-invoice discounts, and fulfillment penalties."
+    solution_tags: ["E5"]
+
+  purchase_cost:
+    business_label: "Procurement Purchase Cost"
+    unit: "$"
+    controllable: false
+    desired_direction: "down"
+    description: "Unit acquisition price paid to suppliers including baseline freight and handling charges."
+    solution_tags: ["E7"]
+
+  # Get Order Terms (G1 - G10)
+  is_buyer:
+    business_label: "Visitor Conversion Status"
+    unit: "%"
+    controllable: true
+    desired_direction: "up"
+    description: "Binary conversion flag indicating completed checkout transactions by visitors."
+    solution_tags: ["G1"]
+
+  totalrevenue:
+    business_label: "Visitor Purchase Revenue"
+    unit: "$"
+    controllable: true
+    desired_direction: "up"
+    description: "Gross realized transaction revenue generated per browsing session or customer."
+    solution_tags: ["G2"]
+
+  is_full_price_buyer:
+    business_label: "Full-Price Purchase Cohort"
+    unit: "%"
+    controllable: true
+    desired_direction: "up"
+    description: "Orders completed without promotional discount code deductions."
+    solution_tags: ["G3"]
+
+  is_repeat_buyer:
+    business_label: "Repeat Order Progression"
+    unit: "%"
+    controllable: true
+    desired_direction: "up"
+    description: "Customers who successfully transition beyond their first purchase to subsequent orders."
+    solution_tags: ["G4"]
+
+  is_high_ltv:
+    business_label: "High Customer Lifetime Value Tier"
+    unit: "%"
+    controllable: true
+    desired_direction: "up"
+    description: "Customers in the top quartile of annualized cumulative spending value."
+    solution_tags: ["G5"]
+
+  itemsPurchased_future:
+    business_label: "Forward SKU Demand Volume"
+    unit: "units"
+    controllable: false
+    desired_direction: "up"
+    description: "Projected forward sales quantity across catalog SKU product lines."
+    solution_tags: ["G6"]
+
+  is_churned:
+    business_label: "Customer Account Churn"
+    unit: "%"
+    controllable: true
+    desired_direction: "down"
+    description: "Customer accounts showing prolonged inactivity beyond expected repurchase windows."
+    solution_tags: ["G7"]
+
+  promotion_sensitivity:
+    business_label: "Promotional Discount Dependency"
+    unit: "%"
+    controllable: true
+    desired_direction: "down"
+    description: "Customer price elasticity score indicating reliance on promotional vouchers to purchase."
+    solution_tags: ["G8"]
+
+  days_until_next_purchase:
+    business_label: "Inter-Purchase Cadence"
+    unit: "days"
+    controllable: true
+    desired_direction: "down"
+    description: "Elapsed calendar days between sequential purchase transactions for recurring shoppers."
+    solution_tags: ["G9"]
+
+  is_low_activity:
+    business_label: "Visitor Inactivity & Bounce"
+    unit: "%"
+    controllable: true
+    desired_direction: "down"
+    description: "Browsing sessions exhibiting low interaction velocity or zero product engagement."
+    solution_tags: ["G10"]
+
+  # ── Service Order Terms (S1 – S5) ────────────────────────────────────────
+  on_time_delivery:
+    business_label: "On-Time Delivery Rate"
+    unit: "%"
+    controllable: true
+    desired_direction: "up"
+    description: "Percentage of customer orders delivered within the committed carrier SLA window."
+    solution_tags: ["S1", "F9", "F10", "F12"]
+
+  fraud_rate:
+    business_label: "Fraudulent Order Rate"
+    unit: "%"
+    controllable: true
+    desired_direction: "down"
+    description: "Percentage of accepted orders subsequently identified as fraudulent chargebacks or identity abuse."
+    solution_tags: ["S2"]
+
+  csat_score:
+    business_label: "Customer Satisfaction Score"
+    unit: "%"
+    controllable: true
+    desired_direction: "up"
+    description: "Post-delivery customer satisfaction rating from surveys and NPS signals."
+    solution_tags: ["S3"]
+
+  return_rate:
+    business_label: "Product Return Rate"
+    unit: "%"
+    controllable: true
+    desired_direction: "down"
+    description: "Percentage of shipped orders returned by customers due to defect, expectation mismatch, or delivery failure."
+    solution_tags: ["S4", "F8"]
+
+  payment_failure_rate:
+    business_label: "Payment Gateway Failure Rate"
+    unit: "%"
+    controllable: true
+    desired_direction: "down"
+    description: "Percentage of attempted payment authorizations that were declined by the payment gateway."
+    solution_tags: ["S5", "F3"]
+
+  # ── Fulfillment Order Terms (F1 – F12) ────────────────────────────────────
+  order_acceptance_rate:
+    business_label: "Customer Order Acceptance Rate"
+    unit: "%"
+    controllable: true
+    desired_direction: "up"
+    description: "Percentage of incoming customer orders accepted for processing after risk and completeness screening."
+    solution_tags: ["F1"]
+
+  validation_pass_rate:
+    business_label: "Order Validation Pass Rate"
+    unit: "%"
+    controllable: true
+    desired_direction: "up"
+    description: "Percentage of accepted orders that pass address, SKU, and customer data validation checks."
+    solution_tags: ["F2"]
+
+  payment_auth_rate:
+    business_label: "Payment Authorization Success Rate"
+    unit: "%"
+    controllable: true
+    desired_direction: "up"
+    description: "Percentage of payment attempts successfully authorized by the payment gateway."
+    solution_tags: ["F3"]
+
+  allocation_accuracy:
+    business_label: "Inventory Allocation Accuracy"
+    unit: "%"
+    controllable: true
+    desired_direction: "up"
+    description: "Percentage of orders correctly matched to nearest fulfillment node with available stock."
+    solution_tags: ["F4"]
+
+  reservation_rate:
+    business_label: "Inventory Reservation Success Rate"
+    unit: "%"
+    controllable: true
+    desired_direction: "up"
+    description: "Percentage of allocated inventory successfully held in reservation without timeout or contention."
+    solution_tags: ["F5"]
+
+  picking_delay_rate:
+    business_label: "Warehouse Picking Delay Rate"
+    unit: "%"
+    controllable: true
+    desired_direction: "down"
+    description: "Percentage of pick tasks not completed within the committed pick cycle time window."
+    solution_tags: ["F6"]
+
+  packing_delay_rate:
+    business_label: "Packing Station Delay Rate"
+    unit: "%"
+    controllable: true
+    desired_direction: "down"
+    description: "Percentage of packing tasks delayed beyond committed packing SLA due to queue saturation or mis-classification."
+    solution_tags: ["F7"]
+
+  qc_failure_rate:
+    business_label: "Quality Check Failure Rate"
+    unit: "%"
+    controllable: true
+    desired_direction: "down"
+    description: "Percentage of packed orders failing pre-shipment quality inspection or barcode audit."
+    solution_tags: ["F8"]
+
+  dispatch_delay_rate:
+    business_label: "Carrier Dispatch Delay Rate"
+    unit: "%"
+    controllable: true
+    desired_direction: "down"
+    description: "Percentage of outbound orders missing the carrier pickup cutoff window at dispatch."
+    solution_tags: ["F9"]
+
+  transit_delay_rate:
+    business_label: "In-Transit Delay Rate"
+    unit: "%"
+    controllable: true
+    desired_direction: "down"
+    description: "Percentage of in-transit shipments delayed beyond committed transit SLA due to carrier or route exceptions."
+    solution_tags: ["F10"]
+
+  eta_accuracy:
+    business_label: "ETA Prediction Accuracy"
+    unit: "%"
+    controllable: true
+    desired_direction: "up"
+    description: "Percentage of ETA predictions within +/- 1 day of actual delivery, based on GPS checkpoint completeness."
+    solution_tags: ["F11"]
+
+  delivery_failure_rate:
+    business_label: "Last-Mile Delivery Failure Rate"
+    unit: "%"
+    controllable: true
+    desired_direction: "down"
+    description: "Percentage of final delivery attempts that failed due to recipient unavailability, access issues, or address errors."
+    solution_tags: ["F12"]
