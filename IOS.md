@@ -1,0 +1,98 @@
+# SriyaAi for iOS
+
+The iOS app is built from the same Flet project as the Android APK. Analysis, exports and chat run on the same code. The iOS changes are in separate files:
+
+| File | Purpose |
+|---|---|
+| `src/main_ios.py` | iOS entry point. It is a copy of `src/main.py` with each change marked `iOS:` |
+| `src/assets/splash_ios.png` | iOS splash screen (same artwork as Android) |
+| `tools/build_ios.sh` | Build script for macOS |
+| `tests/test_ios.py` | Tests for the iOS entry point |
+
+Compare the two apps:
+
+```sh
+git diff --no-index src/main.py src/main_ios.py
+```
+
+## What differs from Android
+
+- **Native look:** Cupertino-adaptive buttons and dialogs, haptics, a gradient header and a redesigned chat composer.
+- **Provider key:** Tap **Connect** in the header and paste a Gemini or OpenAI key. The app stores it in `Library/Caches`, which iOS excludes from backups. This is the iOS counterpart of the Android `no_backup` file. The app also reads `SRIYA_PROVIDER_API_KEY` and, like Android, a bundled `assets/provider-key.txt` if one is present. The build script refuses to bundle that file, because anyone with the `.ipa` can unzip it and read the key.
+- **iPad:** The PDF share sheet has a source position, which iPadOS requires.
+
+## Build paths
+
+| Path | Needs | Result |
+|---|---|---|
+| A. GitHub Actions (cloud Mac) | A GitHub push | Simulator app and screenshots of it running |
+| B. A Mac, simulator | Mac and Xcode | The app running in the iPhone Simulator |
+| C. A Mac, real iPhone | Mac, Xcode, **free** Apple ID | The app on your iPhone (re-install every 7 days) |
+| D. Shareable `.ipa` | Paid Apple Developer account | Install on any registered iPhone or TestFlight |
+
+### A. GitHub Actions
+
+`.github/workflows/ios.yml` runs on every push to `main` or `ios-app`, and on demand from the **Actions** tab (**iOS build**, then **Run workflow**). It does the following:
+
+1. Installs the dependencies from `pyproject.toml` and runs all tests.
+2. Runs `flet build ios-simulator`.
+3. Boots an iPhone Simulator, installs and launches the app, and fails if the app crashes.
+4. Uploads `SriyaAi-ios-simulator` (the zipped `.app`) and `SriyaAi-ios-screenshots`.
+
+The first run takes about 30–45 minutes because Flet downloads Flutter. Later runs use the cache. macOS minutes count 10× against the free private-repo allowance, so roughly 200 Mac minutes a month are free.
+
+### B. A Mac, simulator
+
+One-time setup:
+
+```sh
+xcode-select -p || xcode-select --install          # command line tools
+sudo xcode-select -s /Applications/Xcode.app       # after installing Xcode from the App Store
+xcodebuild -downloadPlatform iOS                   # iOS simulator runtime
+brew install cocoapods python@3.12
+python3.12 -m venv .venv && source .venv/bin/activate
+python -c "import tomllib; print('\n'.join(tomllib.load(open('pyproject.toml','rb'))['project']['dependencies']))" > /tmp/req.txt
+pip install -r /tmp/req.txt
+```
+
+Build and run:
+
+```sh
+chmod +x tools/build_ios.sh
+PYTHON=python ./tools/build_ios.sh simulator
+open -a Simulator
+xcrun simctl install booted build/ios-simulator/*.app
+xcrun simctl launch booted com.sriyaai.app
+```
+
+The simulator app can also be downloaded from GitHub Actions instead: unzip `SriyaAi-simulator.zip` and drag the `.app` onto the Simulator window. Builds from the cloud are for Apple Silicon Macs.
+
+### C. A Mac, real iPhone (free Apple ID)
+
+1. Run path B once, so Flet generates the Xcode project.
+2. Open `build/flutter/ios/Runner.xcworkspace` in Xcode.
+3. Select **Runner**, then **Signing & Capabilities**. Under **Team**, add your Apple ID (Personal Team). If Xcode reports a conflict, change the bundle ID to a unique one, for example `com.yourname.sriyaai`.
+4. Connect the iPhone and select it as the run destination. On the iPhone, turn on **Settings › Privacy & Security › Developer Mode**.
+5. Press **Run**. On the iPhone, trust the developer under **Settings › General › VPN & Device Management**.
+
+Apps signed by a free account expire after 7 days. Press **Run** again to renew.
+
+### D. Shareable `.ipa` (paid account)
+
+```sh
+IOS_TEAM_ID=ABCDE12345 PYTHON=python ./tools/build_ios.sh ipa
+```
+
+Register each test iPhone's UDID in the Apple Developer portal and install an Ad Hoc provisioning profile for `com.sriyaai.app` (change it with `BUNDLE_ID=`). For TestFlight, set `IOS_EXPORT_METHOD=app-store-connect`.
+
+## Troubleshooting
+
+- **A package fails to install during `flet build`:** iOS builds can't compile packages from source. Every dependency needs an iOS wheel on Flet's index (pypi.flet.dev). Check the failing package and version in the log.
+- **`No .app found` in CI:** open the "Test and build" step log. The Flutter or Xcode error is just above the end.
+
+## Test
+
+```sh
+python tools/bundle_shell.py ../shell_v1_3
+SRIYA_TEST_SHELL=1 PYTHONPATH=src python -B -m unittest discover -s tests -v
+```
