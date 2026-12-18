@@ -48,16 +48,19 @@ def _model_visuals(result, frame, session_id, output_dir, config):
 def read_dataset(path: Path) -> pd.DataFrame:
     if path.stat().st_size > MAX_BYTES:
         raise ValueError(UPLOAD_LIMIT_MESSAGE)
-    extension = path.suffix.lower()
-    if extension == ".csv":
-        frame = pd.read_csv(path, nrows=MAX_ROWS + 1)
-    elif extension == ".xlsx":
-        frame = pd.read_excel(path, nrows=MAX_ROWS + 1)
-    else:
+    if path.suffix.lower() not in {".csv", ".xlsx"}:
         raise ValueError("Choose a CSV or XLSX file.")
+
+    _load_shell()
+    from portal.agents.agent1.ingestion import ingest_files
+    from portal.agents.agent1.merge_engine import merge_tables
+
+    tables, _ = ingest_files([str(path)], nrows=MAX_ROWS + 1)
+    if sum(len(table.df) for table in tables) > MAX_ROWS:
+        raise ValueError("Use a dataset with no more than 20,000 rows.")
+    frame = tables[0].df if len(tables) == 1 else merge_tables(tables)[0]
     if frame.empty or len(frame) > MAX_ROWS or len(frame.columns) < 2:
         raise ValueError("Use 1–20,000 data rows and at least two columns.")
-    frame.columns = frame.columns.map(str)
     return frame
 
 

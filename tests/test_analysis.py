@@ -50,8 +50,16 @@ class AppTests(TestCase):
             excel = Path(directory) / "fixture.xlsx"
             frame.to_csv(csv, index=False)
             frame.to_excel(excel, index=False)
-            pd.testing.assert_frame_equal(read_dataset(csv), frame)
-            pd.testing.assert_frame_equal(read_dataset(excel), frame)
+            pd.testing.assert_frame_equal(read_dataset(csv), frame, check_dtype=False)
+            pd.testing.assert_frame_equal(read_dataset(excel), frame, check_dtype=False)
+
+    def test_desktop_csv_encoding_and_delimiter(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.csv"
+            for encoding, separator in (("cp1252", ";"), ("utf-16", "\t"), ("utf-32", ",")):
+                with self.subTest(encoding=encoding):
+                    path.write_bytes(f"City{separator}Sales\nCafé{separator}12\nZürich{separator}25\n".encode(encoding))
+                    self.assertEqual(read_dataset(path)["City"].tolist(), ["Café", "Zürich"])
 
     def test_50_mb_upload_boundary(self):
         limit = 50 * 1024 * 1024
@@ -59,14 +67,20 @@ class AppTests(TestCase):
         expected = pd.DataFrame({"units": [1], "cost": [4]})
         with TemporaryDirectory() as directory:
             path = Path(directory) / "boundary.csv"
-            with path.open("wb") as output, patch("analysis.pd.read_csv", return_value=expected) as parse:
+            from types import SimpleNamespace
+            from analysis import _load_shell
+
+            _load_shell()
+            with path.open("wb") as output, patch(
+                "portal.agents.agent1.ingestion.ingest_files",
+                return_value=([SimpleNamespace(df=expected)], {}),
+            ) as ingest:
                 output.truncate(limit)
                 pd.testing.assert_frame_equal(read_dataset(path), expected)
-                parse.assert_called_once()
                 output.truncate(limit + 1)
                 with self.assertRaisesRegex(ValueError, "50 MB"):
                     read_dataset(path)
-                parse.assert_called_once()
+                ingest.assert_called_once()
 
     @skipUnless(os.environ.get("SRIYA_TEST_SHELL") == "1", "requires an isolated shell checkout")
     def test_existing_e4_pipeline(self):

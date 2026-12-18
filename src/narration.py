@@ -150,7 +150,11 @@ class DirectGeminiAgent:
             return None
         self.calls += 1
         try:
-            result = self._generate(prompt, system_instruction, response_schema)
+            instruction = (
+                "Write all human-facing analysis and recommendations in polished, professional English. "
+                "Use precise business language and complete sentences. Keep identifiers and dataset labels verbatim."
+            )
+            result = self._generate(prompt, f"{instruction}\n{system_instruction}", response_schema)
         except ValueError:
             return None
         result["_llm_provider"] = self.provider

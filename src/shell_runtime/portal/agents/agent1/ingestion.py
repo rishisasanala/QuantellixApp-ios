@@ -74,16 +74,27 @@ def _clean_headers(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def _read_csv_with_encoding_fallback(file_path: str, sep: Optional[str] = None) -> Tuple[pd.DataFrame, str]:
+def _read_csv_with_encoding_fallback(file_path: str, sep: Optional[str] = None, *, nrows=None) -> Tuple[pd.DataFrame, str]:
     """Try utf-8-sig, utf-8, latin-1, cp1252, and finally delimiter sniffing."""
-    encodings = ["utf-8-sig", "utf-8", "latin-1", "cp1252"]
+    with open(file_path, "rb") as stream:
+        prefix = stream.read(4096)
+    if prefix.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        encodings = ["utf-32"]
+    elif prefix.startswith((b"\xff\xfe", b"\xfe\xff")):
+        encodings = ["utf-16"]
+    elif b"\x00" in prefix and prefix:
+        encodings = ["utf-16-le", "utf-16-be"] if prefix[1::2].count(0) >= prefix[::2].count(0) else ["utf-16-be", "utf-16-le"]
+    else:
+        encodings = ["utf-8-sig", "cp1252", "latin-1"]
     last_err: Optional[Exception] = None
     for enc in encodings:
         try:
-            kwargs: Dict[str, Any] = {"encoding": enc, "low_memory": False}
+            kwargs: Dict[str, Any] = {"encoding": enc, "low_memory": False, "nrows": nrows}
             if sep is not None:
                 kwargs["sep"] = sep
             df = pd.read_csv(file_path, **kwargs)
+            if sep is None and len(df.columns) < 2:
+                continue
             return df, enc
         except Exception as e:
             last_err = e
@@ -96,6 +107,7 @@ def _read_csv_with_encoding_fallback(file_path: str, sep: Optional[str] = None) 
                 sep=sep if sep is not None else None,
                 engine="python",
                 on_bad_lines="skip",
+                nrows=nrows,
             )
             return df, f"{enc} (sniffed)"
         except Exception as e:
@@ -211,7 +223,7 @@ def profile_table(df: pd.DataFrame, name: str) -> Dict[str, Any]:
     }
 
 
-def ingest_files(file_paths: List[str]) -> Tuple[List[LoadedTable], Dict[str, Any]]:
+def ingest_files(file_paths: List[str], *, nrows=None) -> Tuple[List[LoadedTable], Dict[str, Any]]:
     """
     Ingest 1 or more CSV, TSV, Excel (multi-sheet), Parquet, or ZIP files.
     Returns (list of LoadedTable, ingestion_summary).
@@ -251,7 +263,7 @@ def ingest_files(file_paths: List[str]) -> Tuple[List[LoadedTable], Dict[str, An
                 try:
                     xl = pd.ExcelFile(path)
                     for sheet in xl.sheet_names:
-                        df = xl.parse(sheet)
+                        df = xl.parse(sheet, nrows=nrows)
                         if df.empty or len(df.columns) < 1:
                             continue
                         df = _downcast_numeric(_clean_headers(df))
@@ -274,7 +286,7 @@ def ingest_files(file_paths: List[str]) -> Tuple[List[LoadedTable], Dict[str, An
             elif ext in (".csv", ".tsv"):
                 try:
                     sep = "\t" if ext == ".tsv" else None
-                    df, enc = _read_csv_with_encoding_fallback(path, sep=sep)
+                    df, enc = _read_csv_with_encoding_fallback(path, sep=sep, nrows=nrows)
                     if df.empty or len(df.columns) < 1:
                         errors.append({"file": path, "error": f"{ext.upper()} is empty or has no columns"})
                         continue

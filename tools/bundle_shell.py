@@ -127,6 +127,24 @@ def bundle(source: Path, dest: Path) -> None:
     return df""")
     code = code.replace("np.issubdtype(series.dtype, np.datetime64)",
                         "pd.api.types.is_datetime64_any_dtype(series.dtype)")
+    # Extend the desktop reader with a bounded preview and Unicode BOM detection.
+    code = code.replace("sep: Optional[str] = None)", "sep: Optional[str] = None, *, nrows=None)")
+    code = code.replace('encodings = ["utf-8-sig", "utf-8", "latin-1", "cp1252"]', """with open(file_path, "rb") as stream:
+        prefix = stream.read(4096)
+    if prefix.startswith((b"\\xff\\xfe\\x00\\x00", b"\\x00\\x00\\xfe\\xff")):
+        encodings = ["utf-32"]
+    elif prefix.startswith((b"\\xff\\xfe", b"\\xfe\\xff")):
+        encodings = ["utf-16"]
+    elif b"\\x00" in prefix and prefix:
+        encodings = ["utf-16-le", "utf-16-be"] if prefix[1::2].count(0) >= prefix[::2].count(0) else ["utf-16-be", "utf-16-le"]
+    else:
+        encodings = ["utf-8-sig", "cp1252", "latin-1"]""")
+    code = code.replace('"low_memory": False}', '"low_memory": False, "nrows": nrows}')
+    code = code.replace('            return df, enc\n', '            if sep is None and len(df.columns) < 2:\n                continue\n            return df, enc\n')
+    code = code.replace('                on_bad_lines="skip",', '                on_bad_lines="skip",\n                nrows=nrows,')
+    code = code.replace('def ingest_files(file_paths: List[str])', 'def ingest_files(file_paths: List[str], *, nrows=None)')
+    code = code.replace('df = xl.parse(sheet)', 'df = xl.parse(sheet, nrows=nrows)')
+    code = code.replace('_read_csv_with_encoding_fallback(path, sep=sep)', '_read_csv_with_encoding_fallback(path, sep=sep, nrows=nrows)')
     ingestion.write_text(code, encoding="utf-8")
     cleaning = output / "agents" / "agent1" / "cleaning.py"
     code = cleaning.read_text(encoding="utf-8").replace(

@@ -73,7 +73,7 @@ def main(page: ft.Page):
         reset_target()
         target_step = "column"
         composer.hint_text = "Type a column name"
-        chat_message("Which column should we predict? Choose a suggestion or type any column name.")
+        chat_message("Select the outcome you want to predict. Choose a suggested column or enter its exact name.")
         buttons = []
         for item in candidates:
             name = item["target_col"]
@@ -96,7 +96,7 @@ def main(page: ft.Page):
         target.value = name
         target_step = "direction"
         composer.hint_text = "Type Increase or Decrease"
-        chat_message(f"Should we increase or decrease {name}?")
+        chat_message(f"Set the optimization objective for {name}. Should the analysis find ways to increase or decrease it?")
         target_actions.controls = [ft.Row([
             ft.OutlinedButton(goal, data=goal, on_click=choose_direction)
             for goal in ("Increase", "Decrease")
@@ -191,7 +191,7 @@ def main(page: ft.Page):
             if is_sell else "Choose a dataset and the outcome you want to analyze."
         )
         choices.visible, form.visible, chat_bar.visible = False, True, True
-        chat_message("Choose a dataset and run an analysis to start.")
+        chat_message("Add a dataset to begin. You can also explore the workflow using the sample data.")
         stage.visible = solution.visible = is_sell
         stage.value = stages[0] if is_sell else None
         target.visible = direction.visible = False
@@ -264,10 +264,13 @@ def main(page: ft.Page):
         nonlocal report, active_tab
         report = results
         body = ft.Column()
+        selected_tab = TABS[0]
 
         def select_tab(index):
-            tab = TABS[index]
-            body.controls[:] = [result_view(tab, results[tab])]
+            nonlocal selected_tab
+            selected_tab = TABS[index]
+            csv_button.visible = selected_tab != "Agentic" and csv_path.is_file()
+            body.controls[:] = [result_view(selected_tab, results[selected_tab])]
             for position, button in enumerate(tab_buttons):
                 button.selected = position == index
             page.update()
@@ -304,15 +307,19 @@ def main(page: ft.Page):
                 page.update()
 
         async def export_pdf(_):
-            await save_export("sriya-dashboard.pdf", lambda: dashboard_pdf(results), share_pdf=True)
+            if selected_tab == "Agentic":
+                filename = "sriya-agentic-summary.pdf"
+                sections = {"Agentic": results["Agentic"]}
+            else:
+                filename = "sriya-dashboard.pdf"
+                sections = {name: result for name, result in results.items() if name != "Agentic"}
+            await save_export(filename, lambda: dashboard_pdf(sections), share_pdf=True)
 
         async def export_csv(_):
             await save_export("sriya-sxi.csv", csv_path.read_bytes)
 
-        exports.controls = [
-            ft.OutlinedButton("Export SXI CSV", on_click=export_csv, visible=csv_path.is_file()),
-            ft.OutlinedButton("Export as PDF", on_click=export_pdf),
-        ]
+        csv_button = ft.OutlinedButton("Export SXI CSV", on_click=export_csv)
+        exports.controls = [csv_button, ft.OutlinedButton("Export as PDF", on_click=export_pdf)]
 
         tab_buttons = [
             ft.Chip(label=ft.Text(name), selected=index == 0,
@@ -371,7 +378,7 @@ def main(page: ft.Page):
                 result = await asyncio.to_thread(run_other, file_path, target.value, direction.value,
                                                  agent=agent, on_agent_start=agent_started, csv_path=csv_path)
             status.value = "Analysis complete"
-            chat_message("Your results are ready. Open a tab or ask about the analysis.")
+            chat_message("Your analysis is complete. Review the results or ask for an explanation of a finding.")
             show_results(result)
         except ValueError as error:
             status.value = str(error)
@@ -464,7 +471,7 @@ def main(page: ft.Page):
         choose.content = "Replace dataset" if name else "Choose CSV or XLSX"
 
     upload_card = ft.Container(
-        bgcolor="#F1F6FF", border=ft.Border.all(1, "#CBDCFA"), border_radius=16, padding=14,
+        bgcolor="#EAF2FF", border=ft.Border.all(1, "#C1D5F6"), border_radius=24, padding=18,
         content=ft.Column([
             ft.Row([
                 ft.Container(content=file_icon, bgcolor="#FFFFFF", border_radius=12, padding=11),
@@ -481,7 +488,7 @@ def main(page: ft.Page):
         ], spacing=12)),
     ]
     brand = ft.Container(
-        bgcolor="#0C1830", padding=16, border_radius=18,
+        bgcolor="#12284B", padding=16, border_radius=20,
         content=ft.Row([
             ft.Icon(ft.Icons.INSIGHTS, color="#90E0C8", size=24),
             ft.Text("SriyaAi", color="#FFFFFF", size=18, weight=ft.FontWeight.BOLD),
@@ -492,7 +499,7 @@ def main(page: ft.Page):
                             border=ft.NoInputBorder(), on_submit=submit)
     attach = ft.IconButton(ft.Icons.ATTACH_FILE, tooltip="Attach CSV or XLSX", on_click=pick_file)
     chat_bar = ft.Container(
-        visible=False, bgcolor="#FFFFFF", border_radius=18, padding=8,
+        visible=False, bgcolor="#F8FAFF", border_radius=24, padding=8,
         border=ft.Border.all(1, "#CEDCF1"),
         content=ft.Row([attach, composer, ft.IconButton(ft.Icons.SEND_ROUNDED, tooltip="Send", bgcolor="#2457CA", icon_color="#FFFFFF", on_click=submit)]),
     )
