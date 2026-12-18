@@ -30,10 +30,22 @@ if (( XCODE_MAJOR < 26 )); then
   exit 1
 fi
 
-# A provider key inside the app bundle can be extracted by anyone who has the
-# .ipa. Testers enter the key in the app (Agent connection) instead.
-if [[ -f "$ROOT/src/assets/provider-key.txt" && "${ALLOW_BUNDLED_KEY:-0}" != "1" ]]; then
-  echo "src/assets/provider-key.txt would be shipped inside the app. Remove it, or set ALLOW_BUNDLED_KEY=1." >&2
+# Demo build: SRIYA_DEMO_KEY="sk-..." builds the key into the app, so the agent
+# runs in the background and the Connect button is hidden. The key file exists
+# only during the build (it is git-ignored) and is deleted afterwards.
+# Anyone who has the built app can extract the key. Use a separate key with a
+# spending limit, keep the build private, and revoke the key after the demo.
+KEY_FILE="$ROOT/src/assets/provider-key.txt"
+if [[ -n "${SRIYA_DEMO_KEY:-}" ]]; then
+  if [[ -f "$KEY_FILE" ]]; then
+    echo "$KEY_FILE already exists. Remove it before a demo build." >&2
+    exit 1
+  fi
+  echo "Demo build: the provider key is built into the app and the Connect button is hidden." >&2
+  trap 'rm -f "$KEY_FILE"' EXIT
+  ( umask 077; printf '%s' "$SRIYA_DEMO_KEY" > "$KEY_FILE" )
+elif [[ -f "$KEY_FILE" && "${ALLOW_BUNDLED_KEY:-0}" != "1" ]]; then
+  echo "$KEY_FILE would be shipped inside the app. Remove it, use SRIYA_DEMO_KEY, or set ALLOW_BUNDLED_KEY=1." >&2
   exit 1
 fi
 

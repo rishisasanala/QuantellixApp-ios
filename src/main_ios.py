@@ -148,19 +148,26 @@ def main(page: ft.Page):
     storage = ft.StoragePaths()
     provider_key = os.environ.get("SRIYA_PROVIDER_API_KEY", "").strip()
 
+    preloaded = loaded = False
+
     async def load_connection():
-        nonlocal provider_key
+        nonlocal provider_key, preloaded, loaded
         try:
             bundled_key = Path(__file__).parent / "assets" / "provider-key.txt"
             if not provider_key and bundled_key.is_file():
                 provider_key = bundled_key.read_text(encoding="utf-8").strip()
+            # iOS: a key built into the app (demo build) or set in the environment
+            # runs the agent in the background with no key UI on screen.
+            preloaded = bool(provider_key)
             if not provider_key and not page.web:
                 saved_key = await saved_key_path()
                 if saved_key is not None and saved_key.is_file():
                     provider_key = saved_key.read_text(encoding="utf-8").strip()
         except OSError:
             logger.debug("Could not load provider key", exc_info=True)
+        loaded = True
         refresh_connection_badge()
+        page.update()
 
     async def saved_key_path():
         # iOS: Library/Caches is never included in iCloud or Finder backups. It is
@@ -238,12 +245,14 @@ def main(page: ft.Page):
         ))
 
     connection_badge = ft.Container(
+        visible=False,  # iOS: shown after load_connection, unless the key is preloaded
         border_radius=999, padding=ft.Padding.symmetric(horizontal=10, vertical=6),
         on_click=open_connection, ink=True,
     )
 
     def refresh_connection_badge():
         connected = bool(provider_key)
+        connection_badge.visible = loaded and not preloaded
         connection_badge.bgcolor = "#1F7A5C" if connected else "#2E4470"
         connection_badge.content = ft.Row([
             ft.Icon(ft.Icons.BOLT if connected else ft.Icons.KEY_OUTLINED, size=14, color="#FFFFFF"),

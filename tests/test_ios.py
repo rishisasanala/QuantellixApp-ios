@@ -47,6 +47,16 @@ class IOSAppTests(TestCase):
         upload_row = form_panel.controls[3].content.controls[1]
         self.assertIsInstance(upload_row.controls[0], ft.CupertinoFilledButton)
 
+    def test_preloaded_key_hides_connect_badge(self):
+        for key, visible in (("sk-demo_" + "a" * 40, False), ("", True)):
+            with self.subTest(preloaded=bool(key)), TemporaryDirectory() as cache, \
+                    patch.dict("os.environ", {"SRIYA_PROVIDER_API_KEY": key}):
+                page, workspace = build(cache_dir=cache)
+                badge = workspace.controls[0].content.controls[2]
+                self.assertFalse(badge.visible)  # hidden until the key source is known
+                asyncio.run(page.run_task.call_args.args[0]())  # load_connection
+                self.assertEqual(badge.visible, visible)
+
     def test_connection_saves_key_outside_backups_and_removes_it(self):
         with TemporaryDirectory() as cache, patch.dict("os.environ", {"SRIYA_PROVIDER_API_KEY": ""}):
             page, workspace = build(cache_dir=cache)

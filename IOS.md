@@ -67,6 +67,22 @@ xcrun simctl launch booted com.sriyaai.app
 
 The simulator app can also be downloaded from GitHub Actions instead: unzip `SriyaAi-simulator.zip` and drag the `.app` onto the Simulator window. Builds from the cloud are for Apple Silicon Macs.
 
+### Demo build (key built in, no key screen)
+
+For presentations. The agent runs in the background and the **Connect** button is hidden:
+
+```sh
+SRIYA_DEMO_KEY="sk-..." PYTHON=python ./tools/build_ios.sh simulator
+```
+
+The key is written to `src/assets/provider-key.txt` (git-ignored) only for the build, then deleted. It is still inside the built app, and anyone who has the app can extract it. So:
+
+- Use a **separate demo key** with a **monthly spending limit** set in the OpenAI dashboard.
+- Build it on the presenting Mac only. Don't share the built app or upload it anywhere.
+- Revoke the key after the presentation.
+
+Builds without `SRIYA_DEMO_KEY`, including the GitHub Actions build, keep the **Connect** button.
+
 ### C. A Mac, real iPhone (free Apple ID)
 
 1. Run path B once, so Flet generates the Xcode project.
