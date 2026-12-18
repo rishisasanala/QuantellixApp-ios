@@ -41,6 +41,7 @@ fi
 SRIYA_TEST_SHELL=1 PYTHONPATH=src "$PYTHON" -B -m unittest discover -s tests
 
 COMMON=(
+  --yes            # install Flutter and other build tools without asking
   --module-name main_ios
   --bundle-id "$BUNDLE_ID"
   --product SriyaAi

@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 75
     env:
       BUNDLE_ID: com.sriyaai.app
+      FLET_CLI_LOG_FORMAT: github     # readable flet build logs in Actions
     steps:
       - uses: actions/checkout@v4
 
