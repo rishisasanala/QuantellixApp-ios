@@ -47,7 +47,7 @@ One-time setup:
 
 ```sh
 xcode-select -p || xcode-select --install          # command line tools
-sudo xcode-select -s /Applications/Xcode.app       # after installing Xcode from the App Store
+sudo xcode-select -s /Applications/Xcode.app       # Xcode 26 or later, from the App Store
 xcodebuild -downloadPlatform iOS                   # iOS simulator runtime
 brew install cocoapods python@3.12
 python3.12 -m venv .venv && source .venv/bin/activate
@@ -86,6 +86,8 @@ IOS_TEAM_ID=ABCDE12345 PYTHON=python ./tools/build_ios.sh ipa
 Register each test iPhone's UDID in the Apple Developer portal and install an Ad Hoc provisioning profile for `com.sriyaai.app` (change it with `BUNDLE_ID=`). For TestFlight, set `IOS_EXPORT_METHOD=app-store-connect`.
 
 ## Troubleshooting
+
+- **`No visible @interface for 'NSProcessInfo' declares the selector 'isiOSAppOnVision'`:** Xcode is older than 26. Flet 1.1.4's plugins need the iOS 26 SDK. Update Xcode (it needs macOS 15.6 or later).
 
 - **A package fails to install during `flet build`:** iOS builds can't compile packages from source. Every dependency needs an iOS wheel on Flet's index (pypi.flet.dev). Check the failing package and version in the log.
 - **`No .app found` in CI:** open the "Test and build" step log. The Flutter or Xcode error is just above the end.

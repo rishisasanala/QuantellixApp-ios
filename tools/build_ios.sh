@@ -24,6 +24,11 @@ if ! xcodebuild -version >/dev/null 2>&1; then
   echo "Xcode is missing. Install it from the App Store, then run: sudo xcode-select -s /Applications/Xcode.app" >&2
   exit 1
 fi
+XCODE_MAJOR="$(xcodebuild -version | head -1 | awk '{print $2}' | cut -d. -f1)"
+if (( XCODE_MAJOR < 26 )); then
+  echo "Xcode 26 or later is required (the app's plugins use the iOS 26 SDK). Found: $(xcodebuild -version | head -1)" >&2
+  exit 1
+fi
 
 # A provider key inside the app bundle can be extracted by anyone who has the
 # .ipa. Testers enter the key in the app (Agent connection) instead.
