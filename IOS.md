@@ -32,7 +32,7 @@ git diff --no-index src/main.py src/main_ios.py
 
 ### A. GitHub Actions
 
-`.github/workflows/ios.yml` runs on every push to `main` or `ios-app`, and on demand from the **Actions** tab (**iOS build**, then **Run workflow**). It does the following:
+`.github/workflows/ios.yml` runs on every push to `main`, `ios-app` or `mac-version`, and on demand from the **Actions** tab (**iOS build**, then **Run workflow**). It does the following:
 
 1. Installs the dependencies from `pyproject.toml` and runs all tests.
 2. Runs `flet build ios-simulator`.

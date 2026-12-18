@@ -5,7 +5,7 @@ name: iOS build
 
 on:
   push:
-    branches: [main, ios-app]
+    branches: [main, ios-app, mac-version]
   pull_request:
   workflow_dispatch:
 
