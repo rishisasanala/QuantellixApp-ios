@@ -35,6 +35,18 @@ class IOSAppTests(TestCase):
         page, _ = build()
         self.assertTrue(page.adaptive)
 
+    def test_primary_actions_are_filled_ios_buttons(self):
+        _, workspace = build()
+        timeline = workspace.controls[1]
+        cards = timeline.controls[2].controls
+        for card in cards:
+            self.assertIsInstance(card.content.controls[-1], ft.CupertinoFilledButton)
+        form_panel = timeline.controls[3].controls[1].content
+        filled = [c for c in form_panel.controls if isinstance(c, ft.CupertinoFilledButton)]
+        self.assertEqual([button.content for button in filled], ["Run analysis"])
+        upload_row = form_panel.controls[3].content.controls[1]
+        self.assertIsInstance(upload_row.controls[0], ft.CupertinoFilledButton)
+
     def test_connection_saves_key_outside_backups_and_removes_it(self):
         with TemporaryDirectory() as cache, patch.dict("os.environ", {"SRIYA_PROVIDER_API_KEY": ""}):
             page, workspace = build(cache_dir=cache)

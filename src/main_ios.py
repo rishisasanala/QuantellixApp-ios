@@ -572,10 +572,27 @@ def main(page: ft.Page):
         ],
         spacing=12, run_spacing=12,
     )
+
+    # iOS: with adaptive controls, a plain Button renders as borderless text.
+    # Use filled iOS buttons for the main actions so they read as tappable.
+    def ios_button(text, icon=None, on_click=None, data=None, disabled=False, light=False):
+        return ft.CupertinoFilledButton(
+            text, icon=icon, on_click=on_click, data=data, disabled=disabled,
+            bgcolor="#FFFFFF" if light else "#2457CA",
+            color="#2457CA" if light else "#FFFFFF",
+            icon_color="#2457CA" if light else "#FFFFFF",
+            disabled_bgcolor="#C9D6EE", border_radius=14,
+            padding=ft.Padding.symmetric(horizontal=20, vertical=12),
+        )
+
+    for card in choices.controls:
+        name = card.content.controls[-1].content
+        card.content.controls[-1] = ios_button(name, icon=ft.Icons.ARROW_FORWARD_ROUNDED,
+                                               on_click=select_mode, data=name)
     back = ft.TextButton("Previous", icon=ft.Icons.ARROW_BACK, on_click=previous)
-    choose = ft.Button("Choose CSV or XLSX", icon=ft.Icons.FOLDER_OPEN, on_click=pick_file)
+    choose = ios_button("Choose CSV or XLSX", icon=ft.Icons.FOLDER_OPEN, on_click=pick_file, light=True)
     sample = ft.TextButton("Use sample dataset", on_click=load_sample)
-    run = ft.Button("Run analysis", icon=ft.Icons.PLAY_ARROW_ROUNDED, on_click=analyze, disabled=True)
+    run = ios_button("Run analysis", icon=ft.Icons.PLAY_ARROW_ROUNDED, on_click=analyze, disabled=True)
     file_title = heading("Upload a dataset", 19)
     file_caption = supporting("CSV or Excel · Up to 50 MB")
     file_icon = ft.Icon(ft.Icons.CLOUD_UPLOAD_OUTLINED, size=27, color="#2457CA")
