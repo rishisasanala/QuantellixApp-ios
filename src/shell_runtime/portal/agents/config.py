@@ -1,5 +1,5 @@
 """
-Configuration Manager for sriya.ai Agentic AI.
+Configuration Manager for Quantellix Agentic AI.
 Loads YAML defaults and merges optional customer-specific overrides from Neon PostgreSQL.
 """
 

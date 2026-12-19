@@ -1,6 +1,6 @@
 """
 Stage Orchestration Layer: Decision Intelligence Orchestrator.
-Executes the complete 4-step UNDERSTAND Stage of the sriya.ai Order Execution
+Executes the complete 4-step UNDERSTAND Stage of the Quantellix Order Execution
 Agentic AI framework:
 
 Step 1: Sentinel (Deep Search & Anomaly Detection)

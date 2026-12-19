@@ -22,7 +22,7 @@ from portal.agents.step1_audit_engine import (
 )
 
 logger = logging.getLogger(__name__)
-VERSION = "step1-evidence-narration-v18-source-integrity"
+VERSION = "step1-evidence-narration-v20-custom-target"
 _REPORT_CACHE = {}
 _TOKEN = re.compile(r"\{\{([a-z_]+)\}\}")
 # The model has freedom over organization and connective language. New factual
@@ -111,23 +111,24 @@ def _column(df, aliases):
 
 
 def _metric(df, code, sxi_data=None):
-    if str(code).upper() == "C1":
-        sd = sxi_data if isinstance(sxi_data, dict) else {}
-        t_col = sd.get("target_col") or sd.get("target_column")
-        col = _column(df, [t_col]) if t_col else None
-        task_t = str(sd.get("task_type") or "regression").lower()
-        dir_t = str(sd.get("direction") or "decreasing").lower()
-        unit_t = str(sd.get("kpi_unit_clean") or sd.get("kpi_unit") or ("%" if task_t == "classification" else "")).strip()
-        name_t = str(sd.get("target_display") or sd.get("solution_name") or t_col or "Custom Target Metric")
-        meta = {"name": name_t, "unit": unit_t, "direction": dir_t, "task_type": task_t, "col": col or t_col}
+    if code == "C1":
+        from portal.sxi_engine import encode_dynamic_target
+        custom = sxi_data if isinstance(sxi_data, dict) else {}
+        target_col = custom.get("target_col") or custom.get("target_column")
+        col = _column(df, [target_col]) if target_col else None
+        meta = {
+            "name": custom.get("kpi_name") or custom.get("target_display") or target_col or "Selected target",
+            "unit": custom.get("kpi_unit_clean") or custom.get("kpi_unit") or "",
+            "direction": custom.get("direction") or "decreasing",
+            "task_type": custom.get("task_type") or "regression",
+            "positive_label": custom.get("positive_label"),
+        }
         if col is None:
             return None, meta, pd.Series(np.nan, index=df.index), False
-        if task_t == "classification":
-            from portal.sxi_engine import _to_binary_indicator
-            bin_vals = _to_binary_indicator(df[col], opt_direction=dir_t, col_name=col).astype(float) * 100.0
-            meta["unit"] = "%"
-            return col, meta, bin_vals, True
-        return col, meta, _number(df[col]), False
+        values, binary = encode_dynamic_target(df[col], meta["task_type"], meta.get("positive_label"))
+        if binary and meta["unit"] == "%":
+            values = values * 100.0
+        return col, meta, values, binary
 
     meta = dict(UNIVERSAL_KPI_REGISTRY.get(code, {}))
     aliases = [meta.get("col")] + [a for a in meta.get("aliases", [])
@@ -198,26 +199,14 @@ def _metric(df, code, sxi_data=None):
 
 def _dates(df, code=""):
     priority = (["event_timestamp", "date", "order_date"] if code in {"G1", "G2", "G3"} else [])
-    fixed_names = priority + [
-        "order_date", "event_timestamp", "shipment_date", "transaction_date",
-        "created_at", "ticket_opened_at", "timestamp", "date", "month", "period",
-    ]
-    cand_cols = []
-    for name in fixed_names:
+    for name in priority + ["order_date", "event_timestamp", "shipment_date", "transaction_date",
+                 "created_at", "ticket_opened_at", "timestamp", "date"]:
         col = (next((c for c in df.columns if str(c).lower().startswith("fulfillment__") and
                      _bare(c) == name), None) or next((c for c in df.columns if "__" not in str(c) and
                                                        _bare(c) == name), None)
                if code in {"G1", "G2", "G3"} else _column(df, [name]))
-        if col is not None and col not in cand_cols:
-            cand_cols.append(col)
-    for c in df.columns:
-        cl = str(c).lower()
-        if c not in cand_cols and any(k in cl for k in ("date", "time", "timestamp", "month", "period", "_dt")) and not any(
-            skip in cl for skip in ("lead_time", "processing_hrs", "duration", "horizon", "latency", "window", "on_time", "on-time", "cutoff", "shift", "time_hrs", "time_min")
-        ):
-            cand_cols.append(c)
-    for col in cand_cols:
-        name = str(col).lower()
+        if col is None:
+            continue
         if pd.api.types.is_numeric_dtype(df[col]):
             vals = pd.to_numeric(df[col], errors="coerce")
             median = vals.dropna().median()
@@ -288,33 +277,129 @@ def _get_order_revenue_evidence(df):
              currency_groups=[{"currency": str(c), "amount": float(r['sum']), "rows": int(r['count'])} for c,r in grouped.iterrows()],
              selected_currency=currency_name, selected_total=total, selected_rows=rows,
              missing_rows=int((~valid).sum()))
+    zero_rev_count = int((amounts[valid] <= 0).sum())
+    valid_count = int(valid.sum())
+    zero_rev_pct = (zero_rev_count / valid_count * 100.0) if valid_count > 0 else 0.0
+    mean_cur = float(amounts[same_currency].mean()) if rows > 0 else 0.0
+    below_mean_cur = int((amounts[same_currency] < mean_cur).sum()) if rows > 0 else 0
+    below_mean_pct = (below_mean_cur / rows * 100.0) if rows > 0 else 0.0
     excluded_note = f"; {int((~valid).sum()):,} rows lack valid revenue or currency" if (~valid).any() else ""
     fact("what", "revenue_total", "The recorded data shows {{measure}}.",
-         f"{currency_name} {total:,.2f} in revenue across {rows:,} {currency_name} records; currencies are reported separately{excluded_note}", [c for c in [col, currency_col] if c])
+         f"{zero_rev_count:,} of {valid_count:,} records ({zero_rev_pct:.1f}%) generated zero revenue; among {rows:,} {currency_name} records, {below_mean_pct:.1f}% fall below the {currency_name} {mean_cur:,.2f} average{excluded_note}", [c for c in [col, currency_col] if c])
     date_col, dates = _dates(df, code)
     if dates is not None and dates[same_currency].notna().any():
         dated = dates.where(same_currency)
-        monthly = pd.DataFrame({"month": dated.dt.strftime("%Y-%m"), "amount": amounts.where(same_currency)}).groupby("month")["amount"].sum(min_count=1)
-        peak = monthly.max(); peak_months = monthly.index[monthly.eq(peak)].tolist()
-        m.update(date_column=date_col, start=str(dated.min().date()), end=str(dated.max().date()), peak_months=peak_months)
+        monthly = (
+            pd.DataFrame({"month": dated.dt.strftime("%Y-%m"), "amount": amounts.where(same_currency)})
+            .dropna()
+            .groupby("month")
+            .agg(sum_amt=("amount", "sum"), cnt=("amount", "count"), zero_cnt=("amount", lambda s: int((s <= 0).sum())))
+        )
+        monthly["zero_pct"] = monthly["zero_cnt"] / monthly["cnt"].clip(lower=1) * 100.0
+        full_months = monthly[monthly["cnt"] >= 30] if (monthly["cnt"] >= 30).any() else monthly
+        low_m = str(full_months["sum_amt"].idxmin())
+        peak_m = str(full_months["sum_amt"].idxmax())
+        low_v = float(full_months.loc[low_m, "sum_amt"])
+        peak_v = float(full_months.loc[peak_m, "sum_amt"])
+        low_zero_pct = float(full_months.loc[low_m, "zero_pct"])
+        drop_pct = ((peak_v - low_v) / peak_v * 100.0) if peak_v > 0 else 0.0
+        m.update(date_column=date_col, start=str(dated.min().date()), end=str(dated.max().date()), peak_months=[peak_m], lowest_month=low_m)
         fact("when", "revenue_timeline", "The recorded timeline shows {{measure}}.",
-             f"{currency_name} records from {dated.min().date()} to {dated.max().date()} UTC; highest monthly recorded revenue was {currency_name} {peak:,.2f} in {', '.join(peak_months[:3])}" + (f" and {len(peak_months)-3} other months" if len(peak_months)>3 else ""), [col,date_col])
+             f"lowest {currency_name} monthly revenue was {currency_name} {low_v:,.2f} in {low_m} ({low_zero_pct:.1f}% zero-revenue), down {drop_pct:.1f}% from the {currency_name} {peak_v:,.2f} peak in {peak_m}", [col, date_col])
     else:
         fact("when", "time_unavailable", "{{measure}}.", "No usable event date is available for these revenue records", [])
     channel = _column(df, ["sessionPrimaryChannelGroup", "sessionSourceMedium", "deviceCategory"])
     if channel:
-        segment = pd.DataFrame({"segment": df[channel].where(same_currency), "amount": amounts.where(same_currency)}).groupby("segment")["amount"].agg(["sum", "count"])
-        if not segment.empty:
-            top = segment.sort_values("sum", ascending=False).iloc[0]; name = segment.sort_values("sum", ascending=False).index[0]
+        seg_df = (
+            pd.DataFrame({"segment": df[channel].where(same_currency), "amount": amounts.where(same_currency)})
+            .dropna()
+            .groupby("segment")
+            .agg(sum_amt=("amount", "sum"), avg_amt=("amount", "mean"), cnt=("amount", "count"), zero_cnt=("amount", lambda s: int((s <= 0).sum())))
+        )
+        if not seg_df.empty:
+            seg_df["zero_pct"] = seg_df["zero_cnt"] / seg_df["cnt"].clip(lower=1) * 100.0
+            seg_pool = seg_df[seg_df["cnt"] >= 50] if (seg_df["cnt"] >= 50).any() else seg_df
+            worst_seg = str(seg_pool.sort_values(["zero_pct", "avg_amt"], ascending=[False, True]).index[0])
+            best_seg = str(seg_pool.sort_values("avg_amt", ascending=False).index[0])
+            ws = seg_pool.loc[worst_seg]
+            bs = seg_pool.loc[best_seg]
             m["segment_column"] = channel
-            fact("where", "revenue_segment", "The recorded segment comparison shows {{measure}}.",
-                 f"{name}: {currency_name} {float(top['sum']):,.2f} across {int(top['count']):,} {currency_name} records; totals reflect recorded revenue, not profit", [col,channel])
+            fact("where", "revenue_segment", "Revenue underperformance is concentrated in {{measure}}.",
+                 f"{worst_seg}: {float(ws['zero_pct']):.1f}% zero-revenue ({int(ws['zero_cnt']):,} of {int(ws['cnt']):,} {currency_name} records), averaging {currency_name} {float(ws['avg_amt']):,.2f} vs {currency_name} {float(bs['avg_amt']):,.2f} in {best_seg}", [col, channel])
     if not any(f['section'] == 'where' for f in facts):
         fact("where", "location_unavailable", "{{measure}}.", "No usable channel or device is available for these revenue records", [])
-    lines = [f"{c} {float(r['sum']):,.2f}" for c,r in grouped.iterrows()]
-    evidence["financial"] = {"label": "Recorded Revenue by Currency", "display": " · ".join(lines),
-                             "detail": f"Recorded revenue across {int(valid.sum()):,} rows. Currencies are not converted or added together; not financial loss." + (f" {int((~valid).sum()):,} rows excluded." if (~valid).any() else ""),
-                             "kind": "recorded_revenue_by_currency", "groups": m["currency_groups"]}
+
+    # Additional anomaly findings: underperforming category/device & behavioral dropoff
+    cat_col = _column(df, ["itemCategory", "item_category", "product_category"])
+    dev_col = _column(df, ["deviceCategory", "device"])
+    cat_dev_parts = []
+    used_cols = [col]
+    if cat_col:
+        cat_df = (
+            pd.DataFrame({"cat": df[cat_col].where(same_currency), "amount": amounts.where(same_currency)})
+            .dropna()
+            .groupby("cat")
+            .agg(avg_amt=("amount", "mean"), cnt=("amount", "count"), zero_cnt=("amount", lambda s: int((s <= 0).sum())))
+        )
+        cat_pool = cat_df[cat_df["cnt"] >= 50] if (cat_df["cnt"] >= 50).any() else cat_df
+        if len(cat_pool) >= 2:
+            w_cat = str(cat_pool.sort_values("avg_amt", ascending=True).index[0])
+            b_cat = str(cat_pool.sort_values("avg_amt", ascending=False).index[0])
+            wc = cat_pool.loc[w_cat]
+            bc = cat_pool.loc[b_cat]
+            cat_dev_parts.append(f"category {w_cat} averages {currency_name} {float(wc['avg_amt']):,.2f} ({float(wc['zero_cnt']/wc['cnt']*100):.1f}% zero-revenue) vs {currency_name} {float(bc['avg_amt']):,.2f} in {b_cat}")
+            used_cols.append(cat_col)
+    if dev_col and dev_col != channel:
+        dev_df = (
+            pd.DataFrame({"dev": df[dev_col].where(same_currency), "amount": amounts.where(same_currency)})
+            .dropna()
+            .groupby("dev")
+            .agg(avg_amt=("amount", "mean"), cnt=("amount", "count"), zero_cnt=("amount", lambda s: int((s <= 0).sum())))
+        )
+        dev_pool = dev_df[dev_df["cnt"] >= 50] if (dev_df["cnt"] >= 50).any() else dev_df
+        if len(dev_pool) >= 2:
+            w_dev = str(dev_pool.sort_values("avg_amt", ascending=True).index[0])
+            b_dev = str(dev_pool.sort_values("avg_amt", ascending=False).index[0])
+            wd = dev_pool.loc[w_dev]
+            bd = dev_pool.loc[b_dev]
+            cat_dev_parts.append(f"device {w_dev} averages {currency_name} {float(wd['avg_amt']):,.2f} ({float(wd['zero_cnt']/wd['cnt']*100):.1f}% zero-revenue) vs {currency_name} {float(bd['avg_amt']):,.2f} in {b_dev}")
+            used_cols.append(dev_col)
+    if cat_dev_parts:
+        fact("where", "revenue_category_gap", "Underperforming segments show {{measure}}.", "; ".join(cat_dev_parts), used_cols)
+
+    bounce_col = _column(df, ["bounceRate", "bounce_rate"])
+    atc_col = _column(df, ["addToCarts", "add_to_carts"])
+    drop_parts = []
+    drop_cols = [col]
+    if bounce_col:
+        b_num = _number(df[bounce_col])
+        z_mask = valid & (amounts <= 0) & b_num.notna()
+        p_mask = valid & (amounts > 0) & b_num.notna()
+        if z_mask.any() and p_mask.any():
+            zb = float(b_num[z_mask].mean())
+            pb = float(b_num[p_mask].mean())
+            if zb > pb:
+                drop_parts.append(f"zero-revenue sessions have a higher bounce rate ({zb:.3f} vs {pb:.3f} on revenue-generating sessions)")
+                drop_cols.append(bounce_col)
+    if atc_col:
+        a_num = _number(df[atc_col])
+        atc_zero = int((valid & (amounts <= 0) & (a_num > 0)).sum())
+        if atc_zero > 0:
+            drop_parts.append(f"{atc_zero:,} sessions with add-to-cart activity still ended with zero revenue")
+            drop_cols.append(atc_col)
+    if drop_parts:
+        fact("what", "revenue_dropoff", "Behavioral dropoff shows {{measure}}.", "; ".join(drop_parts), drop_cols)
+
+    evidence["financial"] = {
+        "label": "Zero-Revenue Sessions",
+        "display": f"{zero_rev_pct:.1f}% ({zero_rev_count:,} of {valid_count:,})",
+        "detail": (
+            f"{zero_rev_count:,} of {valid_count:,} valid records generated zero recorded revenue."
+            + (f" {int((~valid).sum()):,} rows excluded." if (~valid).any() else "")
+        ),
+        "kind": "recorded_revenue_by_currency",
+        "groups": m["currency_groups"],
+    }
     evidence["status"] = "Revenue recorded"
     evidence["limitations"] = ["Currencies are not combined or converted.", "Revenue is not profit or loss."]
     return evidence
@@ -398,8 +483,10 @@ def build_step1_evidence(df, code, sxi_data=None):
     fact("what", "observed", "Across {{population}}, {{metric}} averaged {{average}}.",
          {"population": f"{int(valid.sum()):,} valid observations from {len(df):,} uploaded rows",
           "metric": meta.get("name", col), "average": fmt(observed)})
-    target_col = _column(df, [*meta.get("sla_col_candidates", []), f"{code.lower()}_target",
-                              f"{code.lower()}_sla", f"target_{_bare(col)}", f"{_bare(col)}_target"])
+    target_col = _column(
+        df, [*meta.get("sla_col_candidates", []), f"{code.lower()}_target",
+             f"{code.lower()}_sla", f"target_{_bare(col)}", f"{_bare(col)}_target"]
+    )
     targets = _number(df[target_col]) if target_col else None
     if targets is not None and binary and targets.dropna().between(0, 1).all() and not df[target_col].astype("string").str.contains("%", regex=False).any():
         targets *= 100
@@ -557,22 +644,9 @@ def build_step1_evidence(df, code, sxi_data=None):
     if code in {"G1", "G3"}:
         dimensions["channel"] = _column(df, ["sessionPrimaryChannelGroup", "sessionSourceMedium", "traffic_source", "channel"])
         dimensions["device"] = _column(df, ["deviceCategory", "device_type"])
-    priority_dims = ["channel", "device"] if code in {"G1", "G3"} else [
-        "supplier", "distribution_center", "warehouse", "channel", "region",
-        "segment", "tier", "category", "location",
-    ]
+    priority_dims = ["channel", "device"] if code in {"G1", "G3"} else ["supplier", "distribution_center", "warehouse", "channel", "category", "location"]
     primary = next(((key, dimensions[key]) for key in priority_dims
-                    if dimensions.get(key) and dimensions.get(key) != col and df[dimensions[key]].nunique(dropna=True) > 1), None)
-    if primary is None:
-        # Dynamic categorical segment discovery for arbitrary datasets (e.g. C1)
-        for c_seg in df.columns:
-            cl_seg = str(c_seg).lower()
-            if c_seg == col or c_seg == date_col or re.search(r'(^id$|_id$|uuid|guid|email|phone|url|date|time|timestamp)', cl_seg):
-                continue
-            if not pd.api.types.is_numeric_dtype(df[c_seg]) and not pd.api.types.is_bool_dtype(df[c_seg]):
-                if 2 <= int(df[c_seg].dropna().nunique()) <= 25:
-                    primary = (re.sub(r'[^a-z0-9]+', '_', cl_seg).strip('_') or "segment", str(c_seg))
-                    break
+                    if dimensions.get(key) and df[dimensions[key]].nunique(dropna=True) > 1), None)
     if primary:
         dim, dim_col = primary
         groups = pd.DataFrame({"segment": df[dim_col], "value": values,
@@ -643,7 +717,38 @@ def build_step1_evidence(df, code, sxi_data=None):
     supported_codes = ({f"E{i}" for i in range(1, 11)} | {f"S{i}" for i in range(1, 6)} |
                        {f"F{i}" for i in range(1, 13)} | {f"G{i}" for i in range(1, 11)})
     affected = adverse if binary else breach
-    if code.startswith("G") and not len(loss):
+    if code == "G1" and not len(loss) and adverse is not None and int(valid.sum()) > 0:
+        non_conv_cnt = int(adverse.sum())
+        valid_cnt = int(valid.sum())
+        non_conv_pct = non_conv_cnt / valid_cnt * 100.0
+        evidence["financial"] = {
+            "label": "Non-Converted Sessions",
+            "display": f"{non_conv_pct:.1f}% ({non_conv_cnt:,} of {valid_cnt:,})",
+            "detail": f"{non_conv_cnt:,} of {valid_cnt:,} valid records did not convert ({col} = 0).",
+        }
+        bounce_col = _column(df, ["bounceRate", "bounce_rate"])
+        atc_col = _column(df, ["addToCarts", "add_to_carts"])
+        drop_parts = []
+        drop_cols = [col]
+        if bounce_col:
+            b_num = _number(df[bounce_col])
+            nc_mask = valid & adverse & b_num.notna()
+            c_mask = valid & (~adverse) & b_num.notna()
+            if nc_mask.any() and c_mask.any():
+                nc_b = float(b_num[nc_mask].mean())
+                c_b = float(b_num[c_mask].mean())
+                if nc_b > c_b:
+                    drop_parts.append(f"non-converted sessions have a higher bounce rate ({nc_b:.3f} vs {c_b:.3f} on converted buyers)")
+                    drop_cols.append(bounce_col)
+        if atc_col:
+            a_num = _number(df[atc_col])
+            atc_nc = int((valid & adverse & (a_num > 0)).sum())
+            if atc_nc > 0:
+                drop_parts.append(f"{atc_nc:,} sessions with add-to-cart activity did not convert")
+                drop_cols.append(atc_col)
+        if drop_parts:
+            fact("what", "conversion_dropoff", "Behavioral dropoff shows {{measure}}.", {"measure": "; ".join(drop_parts)}, drop_cols)
+    elif code.startswith("G") and not len(loss):
         evidence["financial"]["detail"] = (
             "Visitor and customer outcomes cannot be treated as lost order value. "
             "A recorded, solution-specific financial amount is required.")
@@ -717,7 +822,7 @@ def _business_outcome(evidence):
     }.get(source, ('unfavorable outcome', 'records with an unfavorable outcome'))
 
 
-def build_step1_findings(df, code, evidence, sxi_data=None):
+def build_step1_findings(df, code, evidence):
     """Build descriptive, dataset-bound findings; never infer causes or losses."""
     findings = []
     facts = {f['id']: f for f in evidence.get('facts', [])}
@@ -730,8 +835,7 @@ def build_step1_findings(df, code, evidence, sxi_data=None):
     concentration = None
     # Compare complete calendar months only, using the same population as the KPI.
     if isinstance(df, pd.DataFrame) and not df.empty and code != 'G2':
-        ev_sxi = sxi_data or ({"target_col": evidence.get("source_column"), **(evidence.get("measurements") or {})} if str(code).upper() == "C1" else None)
-        col, meta, values, binary = _metric(df, code, sxi_data=ev_sxi)
+        col, meta, values, binary = _metric(df, code)
         if code == 'G3':
             buyer_col = _column(df, ['is_buyer', 'is_converted', 'conversion_flag'])
             buyer = _number(df[buyer_col]) if buyer_col else pd.Series(np.nan, index=df.index)
@@ -782,11 +886,14 @@ def build_step1_findings(df, code, evidence, sxi_data=None):
     # Existing evidence is already solution-specific, with populations and units checked.
     for fact_id, title in [('hotspot', 'A closer look at a combination'),
                            ('segment', 'A group to investigate'),
-                           ('revenue_segment', 'Where recorded revenue is concentrated'),
+                           ('revenue_segment', 'Underperforming revenue channel'),
+                           ('revenue_category_gap', 'Underperforming category & device'),
+                           ('revenue_dropoff', 'Zero-revenue bounce & cart dropoff'),
+                           ('conversion_dropoff', 'Non-conversion bounce & cart dropoff'),
                            ('breaches', 'Results outside supplied targets'),
                            ('tail', 'Results at the edge of the range'),
                            ('peak', 'The period with the most results in the selected group'),
-                           ('revenue_timeline', 'Recorded revenue over time')]:
+                           ('revenue_timeline', 'Lowest revenue period & drop')]:
         f = facts.get(fact_id)
         if f:
             text = _render(f['text'], f['phrases'])
@@ -1133,7 +1240,7 @@ def get_step1_report(df, code, session_id, uploads_dir=None, llm=None):
               "financial": evidence["financial"], "status": evidence["status"],
               "summary": _render(evidence["facts"][0]["text"], evidence["facts"][0]["phrases"])}
     report['source_signature'] = source_signature
-    report["findings"] = build_step1_findings(frame, code_up, evidence, sxi_data=sxi_data)
+    report["findings"] = build_step1_findings(frame, code_up, evidence)
     report['business_summary'] = report['summary'].replace('valid observations', 'records with usable data').replace('uploaded rows', 'uploaded records')
     outcome, outcome_records = _business_outcome(evidence)
     measurements = evidence.get('measurements', {})

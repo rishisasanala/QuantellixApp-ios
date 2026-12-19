@@ -189,21 +189,7 @@ def run_sanity_check(
         }
 
     # Recompute Step 1 directly from raw df (never from dashboard cache)
-    c1_sxi_ctx = None
-    if code_up == "C1":
-        t_sxi = (telemetry or {}).get("sxi_json")
-        if isinstance(t_sxi, dict) and t_sxi:
-            c1_sxi_ctx = t_sxi
-        else:
-            rep_ev_pre = (step1_report or {}).get("evidence") or {}
-            c1_sxi_ctx = {
-                "target_col": (telemetry or {}).get("target_col") or rep_ev_pre.get("source_column"),
-                "kpi_unit": (telemetry or {}).get("unit_str") or (rep_ev_pre.get("measurements") or {}).get("unit") or "",
-                "direction": (telemetry or {}).get("direction") or "decreasing",
-                "task_type": ((telemetry or {}).get("meta") or {}).get("task_type") or "regression",
-                "solution_name": ((telemetry or {}).get("meta") or {}).get("name") or "Custom Use Case",
-            }
-    direct_ev = build_step1_evidence(df, code_up, sxi_data=c1_sxi_ctx)
+    direct_ev = build_step1_evidence(df, code_up)
     dm = direct_ev.get("measurements") or {}
     rep_ev = (step1_report or {}).get("evidence") or {}
     rm = rep_ev.get("measurements") or {}

@@ -61,11 +61,6 @@ def generate_order_execution_correlation_chart(session_id: str, sol_key: str, sx
     if not sxi_data:
         sxi_data = {}
 
-    if sxi_data.get("task_type"):
-        task_type = str(sxi_data["task_type"]).lower()
-    if sxi_data.get("direction"):
-        direction = str(sxi_data["direction"]).lower()
-
     # 1. Current vs Target SXI and 3 Levels of Improvement values
     try:
         cur_sxi = float(sxi_data.get("current_sxi_score") or sxi_data.get("current_sxi") or 5.80)
@@ -137,7 +132,7 @@ def generate_order_execution_correlation_chart(session_id: str, sol_key: str, sx
     else:
         y_axis_label = kpi_name
 
-    direction = sxi_data.get("direction") or sol_cfg.get("direction") or ("decreasing" if l3_kpi < baseline_kpi else "increasing")
+    direction = sol_cfg.get("direction") or ("decreasing" if l3_kpi < baseline_kpi else "increasing")
     lift_word = "Increase" if direction == "increasing" else "Decrease"
 
     out_png = out_dir / f"correlation_{session_id}_{clean_code.lower()}.png"
@@ -322,11 +317,6 @@ def generate_dynamic_decision_tree(
     if not sxi_data:
         sxi_data = {}
 
-    if sxi_data.get("task_type"):
-        task_type = str(sxi_data["task_type"]).lower()
-    if sxi_data.get("direction"):
-        direction = str(sxi_data["direction"]).lower()
-
     # Extract top drivers from sxi_data (strictly from the Feature Importance section)
     top_drivers = sxi_data.get("top_drivers") or []
     if len(top_drivers) < 3 and sxi_data.get("weights_table"):
@@ -361,31 +351,7 @@ def generate_dynamic_decision_tree(
     # Resolve target column
     y = None
     target_display = sxi_data.get("target_display") or sol_cfg.get("name") or "Operational Target"
-    custom_tcol = sxi_data.get("target_col") or (sol_cfg.get("target_column") if sol_cfg else None)
-    if df is not None and not df.empty and (clean_code == "c1" or sxi_data.get("is_custom")) and custom_tcol:
-        raw_t_path = uploads_dir / f"raw_dataset_{session_id}.csv"
-        raw_tree_df = pd.read_csv(raw_t_path, nrows=4000) if raw_t_path.exists() else df
-        matched_t = None
-        for cand_src in ([raw_tree_df, df] if raw_tree_df is not None else [df]):
-            if custom_tcol in cand_src.columns:
-                matched_t = cand_src[custom_tcol]
-                break
-            for c_cand in cand_src.columns:
-                if str(c_cand).lower() == str(custom_tcol).lower():
-                    matched_t = cand_src[c_cand]
-                    break
-            if matched_t is not None:
-                break
-        if matched_t is not None:
-            if len(matched_t) > len(df):
-                matched_t = matched_t.iloc[:len(df)].copy()
-                matched_t.index = df.index
-            if task_type == "classification":
-                from portal.sxi_engine import _to_binary_indicator
-                y = _to_binary_indicator(matched_t, opt_direction=direction, col_name=str(custom_tcol))
-            else:
-                y = pd.to_numeric(matched_t, errors="coerce")
-    elif df is not None and not df.empty and sol_cfg:
+    if df is not None and not df.empty and sol_cfg:
         try:
             tname, y_resolved = resolve_target_column(df, sol_cfg)
             if y_resolved is not None and (y_resolved.nunique() > 1 if task_type == "classification" else True):
@@ -426,16 +392,13 @@ def generate_dynamic_decision_tree(
     clf = None
     if df is not None and not df.empty and len(matched_cols) >= 2:
         try:
-            X = df[matched_cols].copy()
-            for _xc in X.columns:
-                if not pd.api.types.is_numeric_dtype(X[_xc]):
-                    _num_cand = pd.to_numeric(X[_xc], errors="coerce")
-                    if _num_cand.notna().mean() >= 0.8:
-                        X[_xc] = _num_cand.fillna(_num_cand.median() if _num_cand.notna().any() else 0)
-                    else:
-                        X[_xc] = pd.factorize(X[_xc].fillna("Missing").astype(str))[0]
+            X = pd.DataFrame(index=df.index)
+            for column in matched_cols:
+                values = df[column]
+                if pd.api.types.is_numeric_dtype(values.dtype):
+                    X[column] = values.fillna(0)
                 else:
-                    X[_xc] = pd.to_numeric(X[_xc], errors="coerce").fillna(0)
+                    X[column] = pd.factorize(values, sort=True)[0]
             if y is None:
                 return "", ""
 
@@ -507,7 +470,7 @@ def generate_dynamic_decision_tree(
         precision=2,
     )
     ax.set_title(
-        f"Target Decision Tree — {target_display} (Trained on User Dataset)",
+        f"Target Decision Tree — {target_display} ({'Demo Data' if sxi_data.get('is_demo') else 'Trained on User Dataset'})",
         fontsize=13.5,
         fontweight="bold",
         color="#0f172a",

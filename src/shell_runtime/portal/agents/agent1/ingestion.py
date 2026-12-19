@@ -6,9 +6,6 @@ encoding normalization, header BOM/whitespace cleanup, and per-table profiling.
 
 import os
 import re
-import shutil
-import tempfile
-import zipfile
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -16,6 +13,9 @@ import numpy as np
 import pandas as pd
 
 from .config import DOMAIN_SIGNATURES, JOIN_KEY_SYNONYMS
+
+MAX_UPLOAD_SIZE_BYTES = 50 * 1024 * 1024  # 50 MB strict limit
+ALLOWED_UPLOAD_EXTENSIONS = {".csv", ".xlsx", ".xls"}
 
 
 @dataclass
@@ -115,35 +115,6 @@ def _read_csv_with_encoding_fallback(file_path: str, sep: Optional[str] = None, 
     raise ValueError(f"Failed to parse delimited file '{file_path}': {last_err}")
 
 
-def _extract_zip_to_temp(zip_path: str, temp_dirs: List[str]) -> List[str]:
-    """Safely extract supported data files from a .zip archive into a temp folder."""
-    supported = {".csv", ".tsv", ".xlsx", ".xls", ".parquet"}
-    extract_dir = tempfile.mkdtemp(prefix="agent1_zip_")
-    temp_dirs.append(extract_dir)
-    extracted: List[str] = []
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        for member in zf.infolist():
-            if member.is_dir():
-                continue
-            name = member.filename
-            if "__MACOSX" in name or os.path.basename(name).startswith("."):
-                continue
-            ext = os.path.splitext(name)[1].lower()
-            if ext not in supported:
-                continue
-            safe_name = os.path.basename(name)
-            dest = os.path.join(extract_dir, safe_name)
-            idx = 2
-            while os.path.exists(dest):
-                stem, e = os.path.splitext(safe_name)
-                dest = os.path.join(extract_dir, f"{stem}_{idx}{e}")
-                idx += 1
-            with zf.open(member) as src, open(dest, "wb") as dst:
-                shutil.copyfileobj(src, dst)
-            extracted.append(dest)
-    return sorted(extracted)
-
-
 def detect_domain(columns: List[str]) -> str:
     """Infer the business domain of a table from its column names."""
     col_set = {c.lower() for c in columns}
@@ -225,114 +196,87 @@ def profile_table(df: pd.DataFrame, name: str) -> Dict[str, Any]:
 
 def ingest_files(file_paths: List[str], *, nrows=None) -> Tuple[List[LoadedTable], Dict[str, Any]]:
     """
-    Ingest 1 or more CSV, TSV, Excel (multi-sheet), Parquet, or ZIP files.
+    Ingest 1 or more CSV or Excel (.csv, .xlsx, .xls) files up to 50 MB total.
     Returns (list of LoadedTable, ingestion_summary).
     """
     if not file_paths:
         raise ValueError("No input files provided to ingest_files.")
 
+    total_bytes = 0
+    for path in file_paths:
+        ext = os.path.splitext(path)[1].lower()
+        if ext not in ALLOWED_UPLOAD_EXTENSIONS:
+            raise ValueError(
+                f"Unsupported file extension '{ext}'. Only CSV (.csv) and Excel (.xlsx, .xls) files are allowed."
+            )
+        if os.path.exists(path):
+            total_bytes += os.path.getsize(path)
+    if total_bytes > MAX_UPLOAD_SIZE_BYTES:
+        raise ValueError(
+            f"Total upload size ({total_bytes / (1024 * 1024):.1f} MB) exceeds the 50 MB maximum limit."
+        )
+
     tables: List[LoadedTable] = []
     slug_counts: Dict[str, int] = {}
     errors: List[Dict[str, str]] = []
-    temp_dirs: List[str] = []
 
-    expanded_paths: List[str] = []
     for path in file_paths:
-        if os.path.exists(path) and os.path.splitext(path)[1].lower() == ".zip":
+        if not os.path.exists(path):
+            errors.append({"file": path, "error": "File does not exist"})
+            continue
+
+        ext = os.path.splitext(path)[1].lower()
+        base_name = os.path.basename(path)
+        stem = os.path.splitext(base_name)[0]
+
+        if ext in (".xlsx", ".xls"):
             try:
-                inner = _extract_zip_to_temp(path, temp_dirs)
-                if not inner:
-                    errors.append({"file": path, "error": "ZIP archive contains no supported data files"})
-                expanded_paths.extend(inner)
+                xl = pd.ExcelFile(path)
+                for sheet in xl.sheet_names:
+                    df = xl.parse(sheet, nrows=nrows)
+                    if df.empty or len(df.columns) < 1:
+                        continue
+                    df = _downcast_numeric(_clean_headers(df))
+                    table_name = f"{base_name}::{sheet}" if len(xl.sheet_names) > 1 else base_name
+                    raw_slug = _slugify(f"{stem}_{sheet}" if len(xl.sheet_names) > 1 else stem)
+                    slug_counts[raw_slug] = slug_counts.get(raw_slug, 0) + 1
+                    slug = raw_slug if slug_counts[raw_slug] == 1 else f"{raw_slug}_{slug_counts[raw_slug]}"
+                    prof = profile_table(df, table_name)
+                    prof["encoding"] = "excel"
+                    tables.append(LoadedTable(
+                        name=table_name,
+                        slug=slug,
+                        source_path=path,
+                        sheet_name=sheet,
+                        df=df,
+                        profile=prof,
+                    ))
             except Exception as e:
-                errors.append({"file": path, "error": f"Failed to read ZIP: {e}"})
+                errors.append({"file": path, "error": str(e)})
+        elif ext == ".csv":
+            try:
+                df, enc = _read_csv_with_encoding_fallback(path, sep=None)
+                if df.empty or len(df.columns) < 1:
+                    errors.append({"file": path, "error": "CSV is empty or has no columns"})
+                    continue
+                df = _downcast_numeric(_clean_headers(df))
+                raw_slug = _slugify(stem)
+                slug_counts[raw_slug] = slug_counts.get(raw_slug, 0) + 1
+                slug = raw_slug if slug_counts[raw_slug] == 1 else f"{raw_slug}_{slug_counts[raw_slug]}"
+                prof = profile_table(df, base_name)
+                prof["encoding"] = f"{enc} (csv)"
+                tables.append(LoadedTable(
+                    name=base_name,
+                    slug=slug,
+                    source_path=path,
+                    sheet_name=None,
+                    df=df,
+                    profile=prof,
+                ))
+            except Exception as e:
+                errors.append({"file": path, "error": str(e)})
         else:
-            expanded_paths.append(path)
-
-    try:
-        for path in expanded_paths:
-            if not os.path.exists(path):
-                errors.append({"file": path, "error": "File does not exist"})
-                continue
-
-            ext = os.path.splitext(path)[1].lower()
-            base_name = os.path.basename(path)
-            stem = os.path.splitext(base_name)[0]
-
-            if ext in (".xlsx", ".xls"):
-                try:
-                    xl = pd.ExcelFile(path)
-                    for sheet in xl.sheet_names:
-                        df = xl.parse(sheet, nrows=nrows)
-                        if df.empty or len(df.columns) < 1:
-                            continue
-                        df = _downcast_numeric(_clean_headers(df))
-                        table_name = f"{base_name}::{sheet}" if len(xl.sheet_names) > 1 else base_name
-                        raw_slug = _slugify(f"{stem}_{sheet}" if len(xl.sheet_names) > 1 else stem)
-                        slug_counts[raw_slug] = slug_counts.get(raw_slug, 0) + 1
-                        slug = raw_slug if slug_counts[raw_slug] == 1 else f"{raw_slug}_{slug_counts[raw_slug]}"
-                        prof = profile_table(df, table_name)
-                        prof["encoding"] = "excel"
-                        tables.append(LoadedTable(
-                            name=table_name,
-                            slug=slug,
-                            source_path=path,
-                            sheet_name=sheet,
-                            df=df,
-                            profile=prof,
-                        ))
-                except Exception as e:
-                    errors.append({"file": path, "error": str(e)})
-            elif ext in (".csv", ".tsv"):
-                try:
-                    sep = "\t" if ext == ".tsv" else None
-                    df, enc = _read_csv_with_encoding_fallback(path, sep=sep, nrows=nrows)
-                    if df.empty or len(df.columns) < 1:
-                        errors.append({"file": path, "error": f"{ext.upper()} is empty or has no columns"})
-                        continue
-                    df = _downcast_numeric(_clean_headers(df))
-                    raw_slug = _slugify(stem)
-                    slug_counts[raw_slug] = slug_counts.get(raw_slug, 0) + 1
-                    slug = raw_slug if slug_counts[raw_slug] == 1 else f"{raw_slug}_{slug_counts[raw_slug]}"
-                    prof = profile_table(df, base_name)
-                    prof["encoding"] = f"{enc} ({ext.lstrip('.')})"
-                    tables.append(LoadedTable(
-                        name=base_name,
-                        slug=slug,
-                        source_path=path,
-                        sheet_name=None,
-                        df=df,
-                        profile=prof,
-                    ))
-                except Exception as e:
-                    errors.append({"file": path, "error": str(e)})
-            elif ext == ".parquet":
-                try:
-                    df = pd.read_parquet(path)
-                    if df.empty or len(df.columns) < 1:
-                        errors.append({"file": path, "error": "Parquet file is empty or has no columns"})
-                        continue
-                    df = _downcast_numeric(_clean_headers(df))
-                    raw_slug = _slugify(stem)
-                    slug_counts[raw_slug] = slug_counts.get(raw_slug, 0) + 1
-                    slug = raw_slug if slug_counts[raw_slug] == 1 else f"{raw_slug}_{slug_counts[raw_slug]}"
-                    prof = profile_table(df, base_name)
-                    prof["encoding"] = "parquet"
-                    tables.append(LoadedTable(
-                        name=base_name,
-                        slug=slug,
-                        source_path=path,
-                        sheet_name=None,
-                        df=df,
-                        profile=prof,
-                    ))
-                except Exception as e:
-                    errors.append({"file": path, "error": str(e)})
-            else:
-                errors.append({"file": path, "error": f"Unsupported file extension '{ext}'"})
-    finally:
-        for td in temp_dirs:
-            shutil.rmtree(td, ignore_errors=True)
+            errors.append({"file": path, "error": f"Unsupported file extension '{ext}'"})
 
     if not tables:
         raise ValueError(f"No valid tables could be ingested. Errors: {errors}")

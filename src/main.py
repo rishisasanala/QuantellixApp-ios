@@ -7,32 +7,37 @@ from tempfile import TemporaryDirectory
 
 import flet as ft
 
-from analysis import MAX_BYTES, TABS, UPLOAD_LIMIT_MESSAGE, match_target, read_dataset, run_other, run_sell, suggested_targets
+from analysis import CATALOGUE, MAX_BYTES, TABS, UPLOAD_LIMIT_MESSAGE, match_target, read_dataset, run_other, run_sell, suggested_targets, target_profile
 from exporting import dashboard_pdf
 from sample_data import delivery_sample
 from narration import direct_agent
-from presentation import BACKGROUND, INK, TEAL, heading, panel, result_view, supporting, workflow_card
+from presentation import (
+    ACCENT_INK, ACCENT_SURFACE, BACKGROUND, BRAND_BUTTON, INK, LINE, PRIMARY, SURFACE, TEAL,
+    heading, panel, result_view, supporting, workflow_card,
+)
 
-CATALOGUE = json.loads((Path(__file__).parent / "assets" / "catalogue.json").read_text())
 logger = logging.getLogger(__name__)
 
 
 def main(page: ft.Page):
-    page.title = "SriyaAi"
+    page.title = "SriyaAI"
     page.padding = 0
     page.theme = ft.Theme(color_scheme_seed="#2457CA")
-    page.bgcolor = "#F3F6FB"
+    page.dark_theme = ft.Theme(color_scheme_seed="#2457CA")
+    page.theme_mode = ft.ThemeMode.SYSTEM
+    page.bgcolor = BACKGROUND
     picker = ft.FilePicker()
-    share = ft.Share()
     work = TemporaryDirectory(prefix="sriya-input-")
     file_path = None
-    csv_path = Path(work.name) / "exports" / "sriya-sxi.csv"
+    csv_path = Path(work.name) / "exports" / "sriya-master-dataset.csv"
     csv_path.parent.mkdir()
     mode = None
     frame = None
 
-    title = ft.Text("Choose a use case", size=32, color=INK, weight=ft.FontWeight.BOLD)
-    subtitle = supporting("Choose a workflow to analyze a dataset on this device.")
+    title = ft.Text("What Would You Like To Analyze?", size=24, color=INK, weight=ft.FontWeight.BOLD)
+    subtitle = supporting("")
+    subtitle.visible = False
+    title_block = ft.Container(content=title, padding=ft.Padding(top=14))
     status = ft.Text(color=TEAL, selectable=True)
     output = ft.Column()
     messages = ft.Column(spacing=8)
@@ -43,13 +48,13 @@ def main(page: ft.Page):
 
     def chat_message(text, user=False):
         bubble = ft.Container(
-            content=ft.Text(text, selectable=True, color=INK, size=14),
-            bgcolor="#E0EBFF" if user else "#FFFFFF", padding=12, border_radius=16,
-            border=ft.Border.all(1, "#DCE6F8"), expand=True,
+            content=ft.Text(text, selectable=True, color=ACCENT_INK if user else INK, size=14),
+            bgcolor=ACCENT_SURFACE if user else SURFACE, padding=12, border_radius=16,
+            border=ft.Border.all(1, LINE), expand=True,
         )
         messages.controls.append(ft.Row(
             [ft.Container(width=36), bubble] if user else [
-                ft.Icon(ft.Icons.AUTO_AWESOME, size=18, color="#2457CA"), bubble,
+                ft.Icon(ft.Icons.AUTO_AWESOME, size=18, color=PRIMARY), bubble,
                 ft.Container(width=12),
             ],
             vertical_alignment=ft.CrossAxisAlignment.START,
@@ -66,7 +71,7 @@ def main(page: ft.Page):
         target.value = None
         target_actions.controls.clear()
         target_actions.visible = False
-        composer.hint_text = "Ask about your analysis"
+        composer.hint_text = "Ask anything about your data"
 
     def offer_targets(candidates):
         nonlocal target_step
@@ -79,7 +84,7 @@ def main(page: ft.Page):
             name = item["target_col"]
             task = item.get("task_type")
             caption = f"{name} · {task.title()}" if task else name
-            buttons.append(ft.OutlinedButton(caption, data=name, on_click=choose_target))
+            buttons.append(ft.OutlinedButton(caption, data=name, on_click=choose_target, style=BRAND_BUTTON))
         target_actions.controls = [ft.Row(buttons, wrap=True)]
         target_actions.visible = True
         run.disabled = True
@@ -93,12 +98,15 @@ def main(page: ft.Page):
         if frame is None or frame[name].nunique(dropna=True) < 2:
             chat_message("Choose a column with at least two distinct values.")
             return
+        profile = target_profile(frame, name)
         target.value = name
+        if profile.get("sample_summary"):
+            chat_message(f"{profile['task_type'].title()} target. {profile['sample_summary']}")
         target_step = "direction"
         composer.hint_text = "Type Increase or Decrease"
         chat_message(f"Set the optimization objective for {name}. Should the analysis find ways to increase or decrease it?")
         target_actions.controls = [ft.Row([
-            ft.OutlinedButton(goal, data=goal, on_click=choose_direction)
+            ft.OutlinedButton(goal, data=goal, on_click=choose_direction, style=BRAND_BUTTON)
             for goal in ("Increase", "Decrease")
         ], wrap=True)]
 
@@ -110,7 +118,7 @@ def main(page: ft.Page):
         target_step = None
         direction.value = goal
         target_actions.visible = False
-        composer.hint_text = "Ask about your analysis"
+        composer.hint_text = "Ask anything about your data"
         chat_message(f"{goal} {target.value}", user=True)
         await analyze(None)
 
@@ -139,8 +147,10 @@ def main(page: ft.Page):
         except OSError:
             logger.debug("Could not load provider key", exc_info=True)
 
-    stage = ft.Dropdown(label="Stage", options=[ft.DropdownOption(name) for name in stages])
-    solution = ft.Dropdown(label="Solution")
+    stage = ft.Dropdown(label="Choose A Module", options=[ft.DropdownOption(name) for name in stages])
+    solution = ft.Dropdown(hint_text="Select A Solution")
+    solution_field = ft.Column([heading("Solution", 13), solution], spacing=5)
+    form_heading = heading("Add your data", 18)
 
     def set_stage(_=None):
         solution.options = [
@@ -152,47 +162,58 @@ def main(page: ft.Page):
 
     stage.on_select = set_stage
 
-    def home(_=None):
-        nonlocal mode, file_path, frame
-        mode, file_path, frame = None, None, None
-        title.value = "Choose a use case"
-        subtitle.value = "Choose a workflow to analyze a dataset on this device."
-        choices.visible, form.visible, chat_bar.visible = True, False, False
+    def clear_dataset(_=None):
+        nonlocal file_path, frame
+        if progress.visible or choose.disabled:
+            return
+        if file_path is not None:
+            file_path.unlink(missing_ok=True)
+        file_path, frame = None, None
+        for exported_file in csv_path.parent.iterdir():
+            if exported_file.is_file():
+                exported_file.unlink(missing_ok=True)
         messages.controls.clear()
+        composer.value = ""
         show_dataset()
         reset_target()
+        direction.value = "Decrease"
         status.value = ""
         clear_report()
+        run.disabled = True
         page.update()
 
     def previous(_):
+        nonlocal mode
         if progress.visible or choose.disabled:
             return
-        if mode == "Other/s" and frame is not None and (target_step == "direction" or report is not None):
-            clear_report()
-            status.value = ""
-            offer_targets(suggested_targets(frame))
-            page.update()
-            return
-        if report is not None:
-            clear_report()
-            status.value = ""
-            page.update()
-            return
-        home()
+        clear_dataset()
+        mode = None
+        stage.value = solution.value = None
+        title.value = "What Would You Like To Analyze?"
+        subtitle.visible = False
+        title_block.padding = ft.Padding(top=14)
+        choices.visible, form.visible, chat_bar.visible = True, False, False
+        page.update()
+
+    async def system_back(event):
+        await event.control.confirm_pop(False)
+        if mode is not None:
+            previous(event)
 
     def select_mode(event):
         nonlocal mode
         mode = event.control.data
         title.value = mode
+        title_block.padding = None
+        subtitle.visible = True
         is_sell = mode == "Sell 2 Ship"
         subtitle.value = (
-            "Choose a stage and solution, then import the matching dataset."
-            if is_sell else "Choose a dataset and the outcome you want to analyze."
+            "Select a module and its solution to begin your analysis."
+            if is_sell else "Add your data, then choose the outcome you want to understand."
         )
         choices.visible, form.visible, chat_bar.visible = False, True, True
-        chat_message("Add a dataset to begin. You can also explore the workflow using the sample data.")
-        stage.visible = solution.visible = is_sell
+        form_heading.value = "Choose a solution" if is_sell else "Add your data"
+        stage.visible = solution_field.visible = is_sell
         stage.value = stages[0] if is_sell else None
         target.visible = direction.visible = False
         run.disabled = True
@@ -200,8 +221,9 @@ def main(page: ft.Page):
 
     async def pick_file(_):
         nonlocal file_path, frame
-        if progress.visible or choose.disabled:
+        if progress.visible or choose.disabled or file_path is not None:
             return
+        attach.disabled = True
         choose.disabled = run.disabled = back.disabled = sample.disabled = True
         page.update()
         try:
@@ -223,13 +245,18 @@ def main(page: ft.Page):
                     candidate.write_bytes(source.read(MAX_BYTES + 1))
             else:
                 raise ValueError("The selected file could not be read.")
+            progress.visible = True
+            status.value = "Reading and validating dataset…"
+            page.update()
             frame = await asyncio.to_thread(read_dataset, candidate)
             file_path = candidate
             show_dataset(item.name, len(frame))
-            status.value = f"{item.name} · {len(frame):,} rows"
-            chat_message(f"Dataset ready. {status.value}.")
-            if mode == "Other/s":
+            chat_message(f"Dataset ready. {item.name} · {len(frame):,} rows.")
+            if mode == "Other":
+                status.value = "Identifying suitable target columns…"
+                page.update()
                 offer_targets(await asyncio.to_thread(suggested_targets, frame))
+            status.value = ""
             clear_report()
         except (OSError, ValueError) as error:
             status.value = str(error)
@@ -238,29 +265,35 @@ def main(page: ft.Page):
             reset_target()
             clear_report()
         finally:
+            progress.visible = False
+            attach.disabled = file_path is not None
             choose.disabled = back.disabled = sample.disabled = False
             run.disabled = frame is None or target_step is not None
             page.update()
 
-    def load_sample(_):
+    async def load_sample(_):
         nonlocal file_path, frame
+        if progress.visible or file_path is not None:
+            return
         frame = delivery_sample()
         file_path = Path(work.name) / "synthetic-delivery.csv"
         frame.to_csv(file_path, index=False)
         clear_report()
-        show_dataset("Sample delivery dataset", len(frame))
-        status.value = f"Sample delivery dataset · {len(frame):,} rows"
-        chat_message("Sample dataset ready.")
+        show_dataset("Sample delivery data", len(frame))
+        status.value = f"Sample delivery data · {len(frame):,} rows"
         if mode == "Sell 2 Ship":
             stage.value = next(row["category_label"] for row in CATALOGUE if row["badge"] == "E4")
             set_stage()
             solution.value = "E4"
+            chat_message("Your data looks good. Starting the analysis now.")
         else:
             offer_targets(suggested_targets(frame))
         run.disabled = target_step is not None
         page.update()
+        if mode == "Sell 2 Ship":
+            await analyze(None)
 
-    def show_results(results):
+    def show_results(results, solution_code):
         nonlocal report, active_tab
         report = results
         body = ft.Column()
@@ -269,8 +302,8 @@ def main(page: ft.Page):
         def select_tab(index):
             nonlocal selected_tab
             selected_tab = TABS[index]
-            csv_button.visible = selected_tab != "Agentic" and csv_path.is_file()
-            body.controls[:] = [result_view(selected_tab, results[selected_tab])]
+            csv_button.visible = selected_tab != "Agentic Summary" and csv_path.is_file()
+            body.controls[:] = [result_view(selected_tab, results[selected_tab], solution_code=solution_code)]
             for position, button in enumerate(tab_buttons):
                 button.selected = position == index
             page.update()
@@ -278,24 +311,15 @@ def main(page: ft.Page):
         exports = ft.Row(wrap=True)
         export_status = supporting("")
 
-        async def save_export(filename, make_payload, *, share_pdf=False):
+        async def save_export(filename, make_payload):
             for button in exports.controls:
                 button.disabled = True
             export_status.value = "Preparing export…"
             page.update()
             try:
                 payload = await asyncio.to_thread(make_payload)
-                if share_pdf and page.platform.is_mobile():
-                    path = csv_path.parent / filename
-                    await asyncio.to_thread(path.write_bytes, payload)
-                    await share.share_files(
-                        [ft.ShareFile(path=str(path), mime_type="application/pdf", name=filename)],
-                        title="Export dashboard PDF",
-                    )
-                    export_status.value = ""
-                    return
                 destination = await picker.save_file(
-                    dialog_title="Export analysis results", file_name=filename, src_bytes=payload,
+                    dialog_title="Save analysis results", file_name=filename, src_bytes=payload,
                 )
                 export_status.value = "Analysis export saved." if destination else ""
             except Exception:
@@ -307,19 +331,19 @@ def main(page: ft.Page):
                 page.update()
 
         async def export_pdf(_):
-            if selected_tab == "Agentic":
+            if selected_tab == "Agentic Summary":
                 filename = "sriya-agentic-summary.pdf"
-                sections = {"Agentic": results["Agentic"]}
+                sections = {"Agentic Summary": results["Agentic Summary"]}
             else:
                 filename = "sriya-dashboard.pdf"
-                sections = {name: result for name, result in results.items() if name != "Agentic"}
-            await save_export(filename, lambda: dashboard_pdf(sections), share_pdf=True)
+                sections = {name: result for name, result in results.items() if name != "Agentic Summary"}
+            await save_export(filename, lambda: dashboard_pdf(sections))
 
         async def export_csv(_):
-            await save_export("sriya-sxi.csv", csv_path.read_bytes)
+            await save_export("sriya-master-dataset.csv", csv_path.read_bytes)
 
-        csv_button = ft.OutlinedButton("Export SXI CSV", on_click=export_csv)
-        exports.controls = [csv_button, ft.OutlinedButton("Export as PDF", on_click=export_pdf)]
+        csv_button = ft.OutlinedButton("Export master dataset", on_click=export_csv, style=BRAND_BUTTON)
+        exports.controls = [csv_button, ft.OutlinedButton("Export as PDF", on_click=export_pdf, style=BRAND_BUTTON)]
 
         tab_buttons = [
             ft.Chip(label=ft.Text(name), selected=index == 0,
@@ -343,7 +367,7 @@ def main(page: ft.Page):
             status.value = "Choose a Sell 2 Ship solution."
             page.update()
             return
-        if mode == "Other/s" and not target.value:
+        if mode == "Other" and not target.value:
             status.value = "Choose a target column."
             page.update()
             return
@@ -356,30 +380,48 @@ def main(page: ft.Page):
 
         loop = asyncio.get_running_loop()
 
-        def show_agent_progress():
-            status.value = "Agent working…"
+        activity = ft.Column([heading("Analyzing your data", 16)], spacing=8)
+        last_stage = None
+
+        def finish_stage(failed=False):
+            if last_stage is None:
+                return
+            icon = last_stage.controls[0]
+            icon.icon = ft.Icons.ERROR_OUTLINE if failed else ft.Icons.CHECK_CIRCLE_OUTLINE
+            icon.color = ft.Colors.ERROR if failed else TEAL
+
+        def show_progress(message):
+            nonlocal last_stage
+            finish_stage()
+            status.value = message
+            last_stage = ft.Row([
+                ft.Icon(ft.Icons.HOURGLASS_TOP, size=17, color=PRIMARY),
+                ft.Text(message.rstrip("…"), expand=True, size=13, color=INK),
+            ])
+            activity.controls.append(last_stage)
             page.update()
 
-        def agent_started():
-            loop.call_soon_threadsafe(show_agent_progress)
+        def report_progress(message):
+            loop.call_soon_threadsafe(show_progress, message)
 
         run.disabled = choose.disabled = back.disabled = sample.disabled = True
         progress.visible = True
         clear_report()
         csv_path.unlink(missing_ok=True)
         status.value = "Running analysis…"
-        chat_message(status.value)
+        messages.controls.append(panel(activity))
         page.update()
         try:
             if mode == "Sell 2 Ship":
                 result = await asyncio.to_thread(run_sell, file_path, solution.value,
-                                                 agent=agent, on_agent_start=agent_started, csv_path=csv_path)
+                                                 agent=agent, on_progress=report_progress, csv_path=csv_path)
             else:
                 result = await asyncio.to_thread(run_other, file_path, target.value, direction.value,
-                                                 agent=agent, on_agent_start=agent_started, csv_path=csv_path)
+                                                 agent=agent, on_progress=report_progress, csv_path=csv_path)
+            finish_stage()
             status.value = "Analysis complete"
             chat_message("Your analysis is complete. Review the results or ask for an explanation of a finding.")
-            show_results(result)
+            show_results(result, solution.value if mode == "Sell 2 Ship" else "C1")
         except ValueError as error:
             status.value = str(error)
         except ImportError:
@@ -389,6 +431,9 @@ def main(page: ft.Page):
             status.value = "The analysis could not complete. Check the input and the application logs."
             logger.exception("Analysis failed")
         finally:
+            if report is None:
+                finish_stage(failed=True)
+                activity.controls.append(supporting(status.value))
             progress.visible = run.disabled = choose.disabled = back.disabled = sample.disabled = False
             page.update()
 
@@ -424,7 +469,7 @@ def main(page: ft.Page):
                 page.update()
                 try:
                     agent = direct_agent(provider_key)
-                    evidence = {name: report[name] for name in ("Score", "Improve", "Agentic")}
+                    evidence = {name: report[name] for name in ("Score", "Improve", "Agentic Summary")}
                     prompt = json.dumps({"question": question, "evidence": evidence}, default=str)
                     response = await asyncio.to_thread(
                         agent.complete, prompt[:25000],
@@ -437,76 +482,94 @@ def main(page: ft.Page):
                     chat_message("Online follow-up unavailable. The analysis panels are ready.")
                 finally:
                     progress.visible = False
-                    attach.disabled = back.disabled = choose.disabled = sample.disabled = run.disabled = False
+                    back.disabled = choose.disabled = sample.disabled = run.disabled = False
+                    attach.disabled = file_path is not None
             elif not tab:
-                chat_message("Ask for EDA, Score, Correlate, Decision Tree, Predictions, Improve, or Agentic.")
+                chat_message("Ask for EDA, Score, Correlation Chart, Decision Tree, Predictions, Improve, or Agentic Summary.")
         page.update()
 
     choices = ft.ResponsiveRow(
         [
             workflow_card(
-                "Sell 2 Ship", "Use a catalogue solution for supply chain and operations.",
-                ft.Icons.LOCAL_SHIPPING_OUTLINED, "#DFF2EB", select_mode,
+                "Sell 2 Ship", "Select a catalogue solution to analyze demand and supply chain operations.",
+                ft.Icons.LOCAL_SHIPPING_OUTLINED, ACCENT_SURFACE, select_mode,
             ),
             workflow_card(
-                "Other/s", "Select an outcome from your own data for local analysis.",
-                ft.Icons.INSIGHTS_OUTLINED, "#E5EFEE", select_mode,
+                "Other", "Select a custom target to analyse your dataset.",
+                ft.Icons.INSIGHTS_OUTLINED, ACCENT_SURFACE, select_mode,
             ),
         ],
         spacing=12, run_spacing=12,
     )
-    back = ft.TextButton("Previous", icon=ft.Icons.ARROW_BACK, on_click=previous)
-    choose = ft.Button("Choose CSV or XLSX", icon=ft.Icons.FOLDER_OPEN, on_click=pick_file)
-    sample = ft.TextButton("Use sample dataset", on_click=load_sample)
-    run = ft.Button("Run analysis", icon=ft.Icons.PLAY_ARROW_ROUNDED, on_click=analyze, disabled=True)
-    file_title = heading("Upload a dataset", 19)
-    file_caption = supporting("CSV or Excel · Up to 50 MB")
-    file_icon = ft.Icon(ft.Icons.CLOUD_UPLOAD_OUTLINED, size=27, color="#2457CA")
+    back = ft.TextButton("Back", icon=ft.Icons.ARROW_BACK, on_click=previous, style=BRAND_BUTTON)
+    choose = ft.Button("Choose file", icon=ft.Icons.FOLDER_OPEN, on_click=pick_file, style=BRAND_BUTTON)
+    sample = ft.TextButton("Try with sample data", on_click=load_sample, style=BRAND_BUTTON)
+    run = ft.Button("Run analysis", icon=ft.Icons.PLAY_ARROW_ROUNDED, on_click=analyze, style=BRAND_BUTTON, disabled=True)
+    file_title = heading("Upload Your File", 19)
+    file_caption = supporting("CSV or Excel · Up to 50 MB · Fewer than 20,000 rows")
+    file_icon = ft.Icon(ft.Icons.CLOUD_UPLOAD_OUTLINED, size=27, color=PRIMARY)
+
+    remove = ft.OutlinedButton("Remove", icon=ft.Icons.DELETE_OUTLINE,
+                               style=BRAND_BUTTON,
+                               visible=False, on_click=clear_dataset)
 
     def show_dataset(name=None, rows=None):
-        file_title.value = name or "Upload a dataset"
-        file_caption.value = f"{rows:,} rows · Ready for analysis" if name else "CSV or Excel · Up to 50 MB"
+        file_title.value = name or "Upload Your File"
+        file_caption.value = f"{rows:,} rows · Ready" if name else "CSV or Excel · Up to 50 MB · Fewer than 20,000 rows"
         file_icon.icon = ft.Icons.TASK_ALT if name else ft.Icons.CLOUD_UPLOAD_OUTLINED
-        file_icon.color = TEAL if name else "#2457CA"
-        choose.content = "Replace dataset" if name else "Choose CSV or XLSX"
+        file_icon.color = TEAL if name else PRIMARY
+        choose.visible = sample.visible = not name
+        remove.visible = bool(name)
+        attach.disabled = bool(name)
 
     upload_card = ft.Container(
-        bgcolor="#EAF2FF", border=ft.Border.all(1, "#C1D5F6"), border_radius=24, padding=18,
+        bgcolor=BACKGROUND, border=ft.Border.all(1, LINE), border_radius=24, padding=18,
         content=ft.Column([
             ft.Row([
-                ft.Container(content=file_icon, bgcolor="#FFFFFF", border_radius=12, padding=11),
+                ft.Container(content=file_icon, bgcolor=SURFACE, border_radius=12, padding=11),
                 ft.Column([file_title, file_caption], spacing=4, expand=True),
             ], spacing=12),
-            ft.Row([choose, sample], wrap=True, spacing=5),
+            ft.Row([choose, sample, remove], wrap=True, spacing=5),
         ], spacing=12),
     )
     form.controls[:] = [
         back,
         panel(ft.Column([
-            heading("Configure analysis", 18), stage, solution, upload_card,
+            form_heading, stage, solution_field, upload_card,
             target, direction, run,
         ], spacing=12)),
     ]
     brand = ft.Container(
-        bgcolor="#12284B", padding=16, border_radius=20,
+        gradient=ft.LinearGradient(colors=["#12254A", "#254E99"]),
+        padding=14, border_radius=20,
         content=ft.Row([
-            ft.Icon(ft.Icons.INSIGHTS, color="#90E0C8", size=24),
-            ft.Text("SriyaAi", color="#FFFFFF", size=18, weight=ft.FontWeight.BOLD),
-            ft.Text("Decision Intelligence", color="#C3D4F1", size=12),
+            ft.Image(
+                src=(Path(__file__).parent / "assets" / "icon.png").read_bytes(),
+                width=42, height=42, fit=ft.BoxFit.CONTAIN,
+                semantics_label="SriyaAI analytics icon",
+            ),
+            ft.Column([
+                ft.Text("SriyaAI", color="#FFFFFF", size=19, weight=ft.FontWeight.BOLD),
+                ft.Text("Decision Intelligence", color="#CBDFFF", size=12),
+            ], spacing=1, expand=True),
         ], spacing=10),
     )
-    composer = ft.TextField(hint_text="Ask about your analysis", expand=True,
+    composer = ft.TextField(hint_text="Ask anything about your data", expand=True,
                             border=ft.NoInputBorder(), on_submit=submit)
     attach = ft.IconButton(ft.Icons.ATTACH_FILE, tooltip="Attach CSV or XLSX", on_click=pick_file)
     chat_bar = ft.Container(
-        visible=False, bgcolor="#F8FAFF", border_radius=24, padding=8,
-        border=ft.Border.all(1, "#CEDCF1"),
-        content=ft.Row([attach, composer, ft.IconButton(ft.Icons.SEND_ROUNDED, tooltip="Send", bgcolor="#2457CA", icon_color="#FFFFFF", on_click=submit)]),
+        visible=False, bgcolor=SURFACE, border_radius=24, padding=8,
+        border=ft.Border.all(1, LINE),
+        content=ft.Row([attach, composer, ft.IconButton(ft.Icons.SEND_ROUNDED, tooltip="Send", bgcolor=PRIMARY, icon_color="#FFFFFF", on_click=submit)]),
     )
-    timeline = ft.Column([title, subtitle, choices, form, messages, target_actions, progress, status, output],
+    timeline = ft.Column([title_block, subtitle, choices, form, messages, target_actions, progress, status, output],
                          spacing=12, expand=True, scroll=ft.ScrollMode.AUTO)
     workspace = ft.Column([brand, timeline, chat_bar], expand=True, spacing=12)
     page.add(ft.SafeArea(content=ft.Container(content=workspace, padding=12), expand=True))
+    if page.platform == ft.PagePlatform.ANDROID:
+        page.views[0].can_pop = False
+        page.views[0].on_confirm_pop = system_back
+        page.update()
     page.run_task(load_connection)
 
 

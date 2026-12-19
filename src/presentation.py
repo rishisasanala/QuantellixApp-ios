@@ -5,21 +5,29 @@ import re
 
 import flet as ft
 
-INK = "#172640"
-MUTED = "#526581"
-TEAL = "#09695D"
-SURFACE = "#FFFFFF"
-BACKGROUND = "#EFF5F3"
-LINE = "#DCE5F4"
+INK = ft.Colors.ON_SURFACE
+MUTED = ft.Colors.ON_SURFACE_VARIANT
+TEAL = ft.Colors.ON_TERTIARY_CONTAINER
+SURFACE = ft.Colors.SURFACE
+BACKGROUND = ft.Colors.SURFACE_CONTAINER_LOW
+LINE = ft.Colors.OUTLINE_VARIANT
+PRIMARY = ft.Colors.PRIMARY
+ACCENT_SURFACE = ft.Colors.PRIMARY_CONTAINER
+ACCENT_INK = ft.Colors.ON_PRIMARY_CONTAINER
+BRAND_BUTTON = ft.ButtonStyle(
+    bgcolor={ft.ControlState.DISABLED: ft.Colors.SURFACE_CONTAINER_HIGHEST,
+             ft.ControlState.DEFAULT: "#12254A"},
+    color={ft.ControlState.DISABLED: MUTED, ft.ControlState.DEFAULT: "#FFFFFF"},
+)
 
 TAB_DESCRIPTIONS = {
     "EDA": "Dataset shape, column types and missing values.",
     "Score": "Model performance and available SXI scores.",
-    "Correlate": "Relationships between the inputs and the selected outcome.",
-    "Decision Tree": "Model splits and the features that contribute most to this tree.",
-    "Predictions": "Model performance on held-out data.",
+    "Correlation Chart": "Relationships between the inputs and the selected outcome.",
+    "Decision Tree": "Target Decision Tree - Business Interpretation",
+    "Predictions": "Model Performance Metrics",
     "Improve": "Recommended actions and supporting model drivers.",
-    "Agentic": "Anomaly findings, drivers, downstream impact and QA.",
+    "Agentic Summary": "Anomaly findings, drivers, downstream impact and QA.",
 }
 
 
@@ -30,8 +38,12 @@ def panel(content, **kwargs):
     )
 
 
+def title_case(text):
+    return re.sub(r"(?<!\w)[a-z]", lambda match: match.group().upper(), str(text))
+
+
 def heading(text, size=22):
-    return ft.Text(text, size=size, color=INK, weight=ft.FontWeight.BOLD)
+    return ft.Text(title_case(text), size=size, color=INK, weight=ft.FontWeight.BOLD)
 
 
 def supporting(text):
@@ -41,12 +53,13 @@ def supporting(text):
 def workflow_card(name, description, icon, accent, on_click):
     return panel(ft.Column([
         ft.Container(
-            content=ft.Icon(icon, color="#2457CA", size=24),
+            content=ft.Icon(icon, color=ACCENT_INK, size=24),
             bgcolor=accent, border_radius=12, padding=10,
         ),
         heading(name),
         supporting(description),
-        ft.Button(name, data=name, on_click=on_click),
+        ft.Button(name, icon=ft.Icons.ARROW_FORWARD_ROUNDED, data=name, on_click=on_click,
+                  style=BRAND_BUTTON),
     ], spacing=10), col={"xs": 12, "md": 6})
 
 
@@ -54,7 +67,8 @@ def label(key):
     if str(key).startswith(("Current ", "Target ")):
         return key
     return {
-        "r2": "R²", "mae": "Mean absolute error", "rmse": "Root mean squared error",
+        "r2": "R²", "R² score": "R² score", "MAE": "MAE", "RMSE": "RMSE", "WMAPE": "WMAPE",
+        "mae": "Mean absolute error", "rmse": "Root mean squared error",
         "current_sxi": "Current SXI", "target_sxi": "Target SXI", "baseline_kpi": "Baseline KPI",
         "qa": "QA checks",
     }.get(key, str(key).replace("_", " ").capitalize())
@@ -75,7 +89,7 @@ def scalar(value):
 def metric_grid(values):
     return ft.ResponsiveRow(
         [
-            panel(ft.Column([supporting(label(key)), heading(scalar(value), 19)], spacing=4),
+            panel(ft.Column([supporting(title_case(label(key))), heading(scalar(value), 19)], spacing=4),
                   col={"xs": 6, "md": 4})
             for key, value in values.items()
         ],
@@ -83,20 +97,20 @@ def metric_grid(values):
     )
 
 
-def details(value):
+def details(value, section="Finding"):
     if isinstance(value, dict) and value:
         return ft.Column([
-            ft.ExpansionTile(title=ft.Text(label(key)), controls=[details(item)])
+            ft.ExpansionTile(title=heading(label(key), 14), controls=[details(item, "Insight" if key == "deep_insights" else "Finding")])
             if isinstance(item, (dict, list, tuple))
-            else ft.ListTile(title=ft.Text(label(key)), subtitle=ft.Text(scalar(item), selectable=True))
+            else ft.ListTile(title=heading(label(key), 14), subtitle=ft.Text(scalar(item), selectable=True))
             for key, item in value.items()
         ], spacing=0)
     if isinstance(value, (list, tuple)) and value:
         return ft.Column([
             ft.ExpansionTile(
-                title=ft.Text(
-                    str(item.get("title") or item.get("name") or f"Item {index}")
-                    if isinstance(item, dict) else f"Item {index}"
+                title=heading(
+                    str(f"Insight {index}" if section == "Insight" else item.get("title") or item.get("name") or item.get("headline") or item.get("heading") or item.get("segment") or f"{section} {index}")
+                    if isinstance(item, dict) else f"{section} {index}", 14
                 ),
                 controls=[details(item)],
             ) if isinstance(item, (dict, list, tuple)) else ft.Text(scalar(item), selectable=True)
@@ -107,6 +121,7 @@ def details(value):
 
 
 def chart_view(png, title):
+    title = title_case(title)
     image_bytes = b64decode(png)
 
     def open_chart(event):
@@ -141,8 +156,8 @@ def chart_view(png, title):
             actions=[
                 ft.IconButton(ft.Icons.REMOVE, tooltip="Zoom out", on_click=zoom_out),
                 ft.IconButton(ft.Icons.ADD, tooltip="Zoom in", on_click=zoom_in),
-                ft.TextButton("Fit chart", on_click=fit),
-                ft.TextButton("Done", on_click=lambda _: page.pop_dialog()),
+                ft.TextButton("Fit chart", on_click=fit, style=BRAND_BUTTON),
+                ft.TextButton("Done", on_click=lambda _: page.pop_dialog(), style=BRAND_BUTTON),
             ],
         ))
 
@@ -151,50 +166,196 @@ def chart_view(png, title):
             content=ft.Image(src=image_bytes, height=230, fit=ft.BoxFit.CONTAIN, semantics_label=title),
             on_click=open_chart,
         ),
-        ft.TextButton("Open zoomable chart", icon=ft.Icons.OPEN_IN_FULL, on_click=open_chart),
+        ft.TextButton("Open zoomable chart", icon=ft.Icons.OPEN_IN_FULL, on_click=open_chart, style=BRAND_BUTTON),
     ], spacing=4)
 
 
-def result_view(tab, payload):
-    controls = [heading(tab), supporting(TAB_DESCRIPTIONS[tab])]
-    if tab == "Agentic" and isinstance(payload, dict):
-        controls += [heading("Analysis provider", 16), supporting(payload["analysis_source"])]
-        for title, text in payload.get("executive_findings", {}).items():
-            controls.append(panel(ft.Column([heading(title, 17), ft.Text(scalar(text), selectable=True)])))
-        controls.append(details({key: value for key, value in payload.items()
-                                 if key not in {"analysis_source", "executive_findings"}}))
-    elif tab in {"Correlate", "Decision Tree"}:
+def report_tile(title, controls, *, subtitle=None, size=14):
+    """Use the same left edge for a section title and its expanded content."""
+    return ft.ExpansionTile(
+        title=heading(title, size),
+        subtitle=subtitle,
+        tile_padding=ft.Padding(left=0, right=0, top=3, bottom=3),
+        controls_padding=ft.Padding(left=0, right=4, top=8, bottom=14),
+        expanded_alignment=ft.Alignment.TOP_LEFT,
+        controls=[
+            ft.Column(controls, spacing=8, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
+        ],
+    )
+
+
+def agent_console(payload, solution_code=None):
+    steps = (
+        ("Deep Search", "Operational Anomaly Audit", ft.Icons.SEARCH),
+        ("Interpret", "Root-Cause Decomposition", ft.Icons.INSIGHTS_OUTLINED),
+        ("Reason", "Cross-Department Causal Impact", ft.Icons.ACCOUNT_TREE_OUTLINED),
+        ("Explore", "Prioritized Remediation Scenarios", ft.Icons.EXPLORE_OUTLINED),
+    )
+    hero = ft.Container(
+        padding=18,
+        border_radius=20,
+        gradient=ft.LinearGradient(colors=["#12254A", "#254E99"]),
+        content=ft.Row([
+            ft.Icon(ft.Icons.AUTO_AWESOME, color="#CBDFFF"),
+            ft.Text("Agent Action Console", size=22, color="#FFFFFF",
+                    weight=ft.FontWeight.BOLD, expand=True),
+        ]),
+    )
+    cards = []
+    for index, (title, section, icon) in enumerate(steps, 1):
+        findings = payload.get(title)
+        lead = findings.get("Overview") if isinstance(findings, dict) else None
+        detail = ({key: value for key, value in findings.items() if key != "Overview" and value}
+                  if isinstance(findings, dict) else findings)
+        if title == "Deep Search":
+            scope = f" in Solution {solution_code}" if solution_code else ""
+            audit_labels = (
+                ("What", f"WHAT (Operational Findings{scope})"),
+                ("When", "WHEN (Operational Timeline)"),
+                ("Where", "WHERE (Observed Segment Localization)"),
+            )
+            body = [
+                ft.Column([
+                    ft.Text(label, color=INK, size=14, weight=ft.FontWeight.BOLD),
+                    ft.Text(scalar((findings or {}).get(name)), color=MUTED, selectable=True),
+                ], spacing=5)
+                for name, label in audit_labels
+            ]
+        elif title == "Interpret":
+            body = [
+                report_tile(
+                    rank,
+                    subtitle=supporting(driver.get("name") or "Driver"),
+                    controls=[
+                        heading("Detailed Finding", 13),
+                        ft.Text(scalar(driver.get("Detailed Finding")), selectable=True),
+                        *([ft.Container(height=6), heading("Remediation Pivot", 13),
+                           ft.Text(scalar(driver["Remediation Pivot"]), text_align=ft.TextAlign.LEFT,
+                                   selectable=True)] if driver.get("Remediation Pivot") else []),
+                    ],
+                )
+                for rank, driver in (findings or {}).items()
+            ]
+        elif title == "Reason":
+            body = [
+                report_tile(
+                    name,
+                    controls=[
+                        report_tile(item["title"], size=13, controls=[
+                            ft.Text(scalar(item["text"]), text_align=ft.TextAlign.LEFT, selectable=True)
+                        ])
+                        for item in entries
+                    ],
+                )
+                for name, entries in (findings or {}).items() if entries
+            ]
+        else:
+            body = [details(detail)] if detail else []
+        cards.append(panel(ft.Column([
+            ft.Row([
+                ft.Container(content=ft.Icon(icon, color=ACCENT_INK, size=20),
+                             bgcolor=ACCENT_SURFACE, border_radius=12, padding=9),
+                ft.Column([
+                    supporting(f"Step {index} · {'Explain' if title == 'Explore' else title}"),
+                    heading(section, 16),
+                ], spacing=2, expand=True),
+            ], vertical_alignment=ft.CrossAxisAlignment.START),
+            *([supporting(scalar(lead))] if lead else []),
+            *(body or [supporting("The dataset did not provide enough evidence for this section.")]),
+        ], spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)))
+    return ft.Column([
+        hero,
+        supporting("Autonomous cross-department investigation uncovering operational bottlenecks, net revenue at risk, and validated recovery playbooks."),
+        *cards,
+    ], spacing=12)
+
+
+def result_view(tab, payload, *, solution_code=None):
+    controls = [heading(tab)]
+    description = TAB_DESCRIPTIONS[tab]
+    controls.append(heading(description, 15) if tab in {"Decision Tree", "Predictions"}
+                    else supporting(description))
+    if tab == "Agentic Summary" and isinstance(payload, dict):
+        return ft.Container(content=agent_console(payload, solution_code))
+    elif tab in {"Correlation Chart", "Decision Tree"}:
         if payload.get("png"):
-            if tab == "Correlate":
+            if tab == "Correlation Chart":
                 controls = []
             controls.append(chart_view(payload["png"], tab))
         else:
             controls.append(supporting("This run did not produce a chart for this view."))
         if tab == "Decision Tree":
             if payload.get("features"):
-                controls.append(heading("Top 5 features", 18))
+                controls.append(heading("Feature Importance - Top 5 Drivers", 18))
                 controls.extend(ft.Row([ft.Text(name, expand=True), ft.Text(f"{weight:g}%")])
                                 for name, weight in payload["features"])
-            for node in payload.get("descriptions", []):
-                controls.append(panel(ft.Column([
-                    heading(f"{node['name']} · {node['importance']}", 16),
-                    heading("Business insight", 13), ft.Text(scalar(node["insight"]), selectable=True),
-                    heading("Recommendation", 13), ft.Text(scalar(node["recommendation"]), selectable=True),
-                ], spacing=6)))
+            for node in payload.get("descriptions", [])[:3]:
+                controls.append(report_tile(
+                    f"{node['name']} · {node['importance']}",
+                    size=16,
+                    controls=[
+                        *([ft.Text(scalar(node["insight"]), text_align=ft.TextAlign.LEFT, selectable=True),
+                           ft.Container(height=8)] if node.get("insight") else []),
+                        heading("Recommendation", 13),
+                        ft.Text(scalar(node["recommendation"]), text_align=ft.TextAlign.LEFT, selectable=True),
+                    ],
+                ))
+    elif tab == "Improve":
+        recommendation = payload.get("recommended_action")
+        controls = [ft.Row([
+            ft.Icon(ft.Icons.BOLT_OUTLINED, color=PRIMARY),
+            heading("Recommended Action", 18),
+        ])]
+        if payload.get("generation_source") == "openai":
+            controls.append(supporting("Recommended Action is generated by the LLM (OpenAI)."))
+        elif recommendation:
+            controls.append(supporting("Recommended action is based on the available analysis."))
+        paragraphs = []
+        if isinstance(recommendation, dict):
+            insights = recommendation.get("insight") or []
+            if insights:
+                paragraphs.append(heading("Insight", 15))
+                for item in insights:
+                    if isinstance(item, dict):
+                        paragraphs.append(ft.Row([
+                            ft.Text("•"),
+                            ft.Text(selectable=True, expand=True, spans=[
+                                ft.TextSpan(title_case(item.get("title", "Insight")) + ": ",
+                                            style=ft.TextStyle(weight=ft.FontWeight.BOLD)),
+                                ft.TextSpan(scalar(item.get("text"))),
+                            ]),
+                        ], vertical_alignment=ft.CrossAxisAlignment.START))
+            for key, value in recommendation.items():
+                if key != "insight":
+                    paragraphs.append(ft.Column([
+                        heading(label(key), 14),
+                        ft.Text(scalar(value), text_align=ft.TextAlign.LEFT, selectable=True),
+                    ], spacing=7, horizontal_alignment=ft.CrossAxisAlignment.STRETCH))
+        else:
+            paragraphs.append(supporting(scalar(recommendation)))
+        controls.append(ft.Container(content=ft.Column(paragraphs, spacing=16, horizontal_alignment=ft.CrossAxisAlignment.STRETCH),
+                                     bgcolor=BACKGROUND, padding=14, border_radius=12,
+                                     border=ft.Border.all(1, LINE)))
     elif tab == "Predictions":
         metrics = payload["metrics"]
         fields = (
             (("F1 score", "f1_score"), ("Precision (%)", "precision_pct"),
              ("Recall (%)", "recall_pct"), ("Accuracy (%)", "accuracy_pct"))
             if payload["task_type"] == "classification"
-            else (("R²", "r2_score"), ("MAE", "mae"), ("RMSE", "rmse"))
+            else (("R² score", "r2_score"), ("MAE", "mae"), ("RMSE", "rmse"), ("WMAPE", "wmape"))
         )
-        summary = {title: metrics[key] for title, key in fields if metrics.get(key) is not None}
+        formatted_errors = payload.get("formatted_errors", {})
+        summary = {title: formatted_errors.get(title, metrics[key])
+                   for title, key in fields if metrics.get(key) is not None}
         if summary:
             controls.append(metric_grid(summary))
+            if payload.get("desktop_calibrated"):
+                controls.append(supporting("These values use the Sell 2 Ship desktop reporting adjustment."))
         else:
             controls.append(supporting("Prediction metrics are unavailable for this run."))
     elif tab in {"EDA", "Score"} and isinstance(payload, dict):
+        if tab == "Score":
+            controls = [heading("Model Performance Metrics")]
         metrics = {key: value for key, value in payload.items()
                    if not isinstance(value, (dict, list, tuple))}
         nested = {key: value for key, value in payload.items() if key not in metrics and key != "charts"}
@@ -205,11 +366,10 @@ def result_view(tab, payload):
             controls.append(heading("EDA charts", 18))
             controls.extend(
                 ft.ExpansionTile(
-                    title=ft.Text(chart["title"]),
-                    expanded=index == 0,
+                    title=heading(chart["title"], 14),
                     controls=[chart_view(chart["png"], chart["title"])],
                 )
-                for index, chart in enumerate(charts)
+                for chart in charts
             )
         if nested:
             controls.append(details(nested))

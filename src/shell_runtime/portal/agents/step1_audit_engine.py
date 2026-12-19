@@ -1,6 +1,6 @@
 """
 Universal Step 1 — Operational Anomaly Audit Engine (WHAT · WHEN · WHERE + Root-Cause Handoff)
-Works across all sriya.ai builds: Execute Order (E1-E10), Service Order (S1-S5),
+Works across all Quantellix builds: Execute Order (E1-E10), Service Order (S1-S5),
 Fulfillment (F1-F12), Get Order (G1-G10), Combined mode, and Master Build.
 Strictly evidence-based: zero fabricated metrics, dates, or placeholder entities.
 """
@@ -41,7 +41,7 @@ def _clean_col_label(col: Optional[str]) -> str:
     return c
 
 
-# Universal KPI Metadata Registry across all sriya.ai builds
+# Universal KPI Metadata Registry across all Quantellix builds
 UNIVERSAL_KPI_REGISTRY: Dict[str, Dict[str, Any]] = {
     # Execute Order (E1 - E10)
     "E1": {
@@ -164,6 +164,17 @@ UNIVERSAL_KPI_REGISTRY: Dict[str, Dict[str, Any]] = {
         "task_type": "classification",
         "default_target": 92.0,
     },
+    "E11": {
+        "name": "Back Order Risk Rate",
+        "col": "went_on_backorder",
+        "aliases": [
+            "base__went_on_backorder", "backorder", "is_backorder", "backorder_flag",
+        ],
+        "unit": "%",
+        "direction": "decreasing",
+        "task_type": "classification",
+        "default_target": 0.9,
+    },
     # Service Order (S1 - S12)
     "S1": {
         "name": "On-Time Customer Delivery Rate",
@@ -177,6 +188,17 @@ UNIVERSAL_KPI_REGISTRY: Dict[str, Dict[str, Any]] = {
         "direction": "increasing",
         "task_type": "classification",
         "default_target": 92.0,
+    },
+    "E11": {
+        "name": "Back Order Risk Rate",
+        "col": "went_on_backorder",
+        "aliases": [
+            "base__went_on_backorder", "backorder", "is_backorder", "backorder_flag",
+        ],
+        "unit": "%",
+        "direction": "decreasing",
+        "task_type": "classification",
+        "default_target": 0.9,
     },
     "S2": {
         "name": "Transaction Fraud Risk Rate",
@@ -497,6 +519,17 @@ UNIVERSAL_KPI_REGISTRY: Dict[str, Dict[str, Any]] = {
         "task_type": "classification",
         "default_target": 92.0,
     },
+    "E11": {
+        "name": "Back Order Risk Rate",
+        "col": "went_on_backorder",
+        "aliases": [
+            "base__went_on_backorder", "backorder", "is_backorder", "backorder_flag",
+        ],
+        "unit": "%",
+        "direction": "decreasing",
+        "task_type": "classification",
+        "default_target": 0.9,
+    },
     "F5": {
         "name": "Inventory Reservation Success Rate",
         "col": "S5 Inventory Reservation Outcome",
@@ -653,18 +686,6 @@ DIMENSION_CANDIDATES: Dict[str, List[str]] = {
         "customer_id", "base__customer_id", "Customer ID", "fulfillment__Customer ID",
         "user_pseudo_id", "fulfillment__user_pseudo_id", "user_id",
     ],
-    "channel": [
-        "channel", "base__channel", "sales_channel", "acquisition_channel",
-        "traffic_source", "source", "medium",
-    ],
-    "segment": [
-        "segment", "customer_segment", "market_segment", "department", "division",
-        "branch", "office", "site", "team", "unit", "business_unit", "group",
-    ],
-    "tier": [
-        "tier", "agent_tier", "customer_tier", "service_tier", "plan_tier",
-        "plan_type", "priority", "order_priority", "level",
-    ],
 }
 
 # Positive vs Negative outcome strings for categorical KPI columns
@@ -693,6 +714,7 @@ def coerce_kpi_series_to_numeric(
     non_null = series.dropna()
     if len(non_null) == 0:
         return pd.Series(dtype=float, index=series.index), False
+
 
     if pd.api.types.is_bool_dtype(series):
         num_s = series.astype(float)
@@ -915,66 +937,18 @@ def detect_dataset_domain(df: pd.DataFrame) -> Dict[str, Any]:
     }
 
 
-def _resolve_c1_session_meta(
-    dataset_id: str = "",
-    selected_solutions: Optional[List[Dict[str, Any]]] = None,
-) -> Dict[str, Any]:
-    """Resolve dynamic C1 target column, direction, unit, and title from selected_solutions or session files."""
-    out: Dict[str, Any] = {}
-    for sol in (selected_solutions or []):
-        if isinstance(sol, dict) and str(sol.get("code", "")).upper().strip() == "C1":
-            for k in ("target_column", "target_col", "name", "unit", "direction", "task_type", "default_target", "target"):
-                if sol.get(k) is not None:
-                    out[k] = sol[k]
-    sess_clean = ""
-    if dataset_id:
-        sess_clean = re.sub(r"^(master_|session_)", "", str(dataset_id).strip())
-        sess_clean = re.sub(r"[^A-Za-z0-9_-]", "", sess_clean)
-    if sess_clean:
-        uploads_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "uploads")
-        sxi_p = os.path.join(uploads_dir, f"sxi_dashboard_{sess_clean}_c1.json")
-        if os.path.isfile(sxi_p):
-            try:
-                with open(sxi_p, "r", encoding="utf-8") as sf:
-                    sd = json.load(sf) or {}
-                out.setdefault("target_column", sd.get("target_col"))
-                out.setdefault("name", sd.get("target_display") or sd.get("solution_name"))
-                out.setdefault("unit", (sd.get("kpi_unit_clean") or sd.get("kpi_unit") or "").strip())
-                out.setdefault("direction", sd.get("direction"))
-                out.setdefault("task_type", sd.get("task_type"))
-                if sd.get("lvl1_kpi") is not None:
-                    try:
-                        out.setdefault("default_target", float(str(sd["lvl1_kpi"]).replace("%", "").replace("$", "").strip()))
-                    except Exception:
-                        pass
-            except Exception:
-                pass
-        meta_p = os.path.join(uploads_dir, f"session_meta_{sess_clean}.json")
-        if os.path.isfile(meta_p):
-            try:
-                with open(meta_p, "r", encoding="utf-8") as mf:
-                    cc = (json.load(mf) or {}).get("custom_solution_cfg") or {}
-                out.setdefault("target_column", cc.get("target_column"))
-                out.setdefault("name", cc.get("target_display") or cc.get("name"))
-                out.setdefault("unit", cc.get("kpi_unit"))
-                out.setdefault("direction", cc.get("direction"))
-                out.setdefault("task_type", cc.get("task_type"))
-            except Exception:
-                pass
-    return out
-
-
 def resolve_dashboard_kpi_column(
     df: pd.DataFrame,
     dashboard_id: str,
     explicit_target_col: Optional[str] = None,
+    meta_override: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Optional[str], Dict[str, Any]]:
     code_up = str(dashboard_id or "E1").strip().upper()
-    meta = dict(UNIVERSAL_KPI_REGISTRY.get(code_up, {
+    meta = dict(meta_override or UNIVERSAL_KPI_REGISTRY.get(code_up, {
         "name": f"{code_up} Operational KPI",
         "col": explicit_target_col or f"{code_up.lower()}_kpi",
         "aliases": [],
-        "unit": "" if code_up == "C1" else "%",
+        "unit": "%",
         "direction": "decreasing",
         "task_type": "regression",
         "default_target": 10.0,
@@ -993,6 +967,24 @@ def resolve_dashboard_kpi_column(
                 bare = c_str[len(pfx):].strip().lower()
                 if bare not in cols_unprefixed:
                     cols_unprefixed[bare] = c
+
+    if code_up == "C1":
+        wanted = explicit_target_col or meta.get("col")
+        if wanted:
+            matched = cols_lower.get(str(wanted).strip().lower()) or cols_unprefixed.get(str(wanted).strip().lower())
+            if matched is None:
+                matched = next(
+                    (
+                        c for c in df.columns
+                        if str(c).strip().lower().endswith("__" + str(wanted).strip().lower())
+                    ),
+                    None,
+                )
+            if matched is not None:
+                meta["col"] = matched
+                meta["match_tier"] = "dynamic_target"
+                return matched, meta
+        return None, meta
 
     # Tier 1: Canonical Aliases
     candidates: List[str] = []
@@ -1016,18 +1008,14 @@ def resolve_dashboard_kpi_column(
             matched = cols_unprefixed[cand.strip().lower()]
 
         if matched is not None:
-            if code_up == "C1" and (meta.get("task_type") == "classification" or df[matched].dtype == object or pd.api.types.is_bool_dtype(df[matched])):
-                from portal.sxi_engine import _to_binary_indicator
-                num_s = _to_binary_indicator(df[matched], opt_direction=meta.get("direction", "decreasing"), col_name=matched)
-            else:
-                num_s, _ = coerce_kpi_series_to_numeric(
-                    df[matched],
-                    direction=meta.get("direction", "decreasing"),
-                    unit=meta.get("unit", "%"),
-                )
+            num_s, _ = coerce_kpi_series_to_numeric(
+                df[matched],
+                direction=meta.get("direction", "decreasing"),
+                unit=meta.get("unit", "%"),
+            )
             non_null_s = num_s.dropna()
             if len(non_null_s) > 0 and non_null_s.nunique() > 1:
-                if code_up == "C1" or validate_kpi_statistical_profile(non_null_s, meta):
+                if validate_kpi_statistical_profile(non_null_s, meta):
                     chosen_match = matched
                     meta["match_tier"] = "exact_alias"
                     break
@@ -1134,18 +1122,6 @@ def resolve_available_dimensions(df: pd.DataFrame) -> Dict[str, Optional[str]]:
                 if df[col_actual].notna().sum() > 0:
                     resolved[dim_name] = col_actual
                     break
-    # Fallback dynamic segment discovery for arbitrary custom datasets (e.g. C1)
-    if not any(v is not None for k, v in resolved.items() if k not in ("order_id", "customer_id")):
-        used = {v for v in resolved.values() if v is not None}
-        for col in df.columns:
-            col_l = str(col).strip().lower()
-            if col in used or re.search(r'(^id$|_id$|uuid|guid|email|phone|url|date|time|timestamp|_at$)', col_l):
-                continue
-            if not pd.api.types.is_numeric_dtype(df[col]) and not pd.api.types.is_bool_dtype(df[col]):
-                nunq = int(df[col].dropna().nunique())
-                if 2 <= nunq <= 25:
-                    resolved["segment"] = str(col)
-                    break
     return resolved
 
 
@@ -1180,8 +1156,8 @@ def resolve_date_column(df: pd.DataFrame, preferred_prefix: Optional[str] = None
 
     for c in df.columns:
         c_low = str(c).lower()
-        if any(k in c_low for k in ("date", "time", "timestamp", "month", "period", "_dt")) and not any(
-            skip in c_low for skip in ("lead_time", "processing_hrs", "duration", "horizon", "latency", "window", "on_time", "on-time", "cutoff", "shift", "creation_date", "time_hrs", "time_min")
+        if any(k in c_low for k in ("date", "time", "timestamp")) and not any(
+            skip in c_low for skip in ("lead_time", "duration", "horizon", "latency", "window", "on_time", "on-time", "cutoff", "shift", "creation_date")
         ):
             if c not in candidate_cols:
                 candidate_cols.append(c)
@@ -1284,23 +1260,11 @@ def resolve_operational_dataframe(
     code_up = str(dashboard_id or "E1").strip().upper()
     probe_code = "E1" if code_up == "COMBINED" else code_up
 
-    portal_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    u_dir = uploads_dir or os.path.join(portal_dir, "uploads")
-
-    session_id = ""
-    dataset_id_value = str(dataset_id or "").strip()
-    for session_prefix in ("master_", "session_"):
-        if dataset_id_value.startswith(session_prefix):
-            session_id = dataset_id_value[len(session_prefix):].strip()
-            break
-
     is_mangled_ml_matrix = False
     has_kpi_col = False
     if df is not None and isinstance(df, pd.DataFrame) and not df.empty:
         cols_str = [str(c) for c in df.columns]
-        # Only treat as mangled ML matrix when NOT actively running on a filtered/working session DataFrame
-        has_active_working = bool(session_id and os.path.isfile(os.path.join(u_dir, f"eda_{session_id}", "working_latest.csv")))
-        if not has_active_working and ("master_id" in cols_str or sum(1 for c in cols_str if c.endswith("_Others")) >= 2):
+        if "master_id" in cols_str or sum(1 for c in cols_str if c.endswith("_Others")) >= 2:
             is_mangled_ml_matrix = True
         resolved_col, _ = resolve_dashboard_kpi_column(df, probe_code, explicit_target_col)
         has_kpi_col = resolved_col is not None
@@ -1319,12 +1283,21 @@ def resolve_operational_dataframe(
             return df
 
     # Locate the unencoded operational dataset on disk
+    portal_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     project_root = os.path.dirname(portal_dir)
+    u_dir = uploads_dir or os.path.join(portal_dir, "uploads")
+
+    session_id = ""
+    dataset_id_value = str(dataset_id or "").strip()
+    for session_prefix in ("master_", "session_"):
+        if dataset_id_value.startswith(session_prefix):
+            session_id = dataset_id_value[len(session_prefix):].strip()
+            break
+
     candidate_paths: List[str] = []
     if session_id and session_id != "default":
         import glob as _glob_res
         candidate_paths.extend([
-            os.path.join(u_dir, f"eda_{session_id}", "working_latest.csv"),
             os.path.join(u_dir, "feature_divisions", f"session_{session_id}", "total.csv"),
             os.path.join(u_dir, f"raw_dataset_{session_id}.csv"),
             os.path.join(u_dir, f"eda_{session_id}", "eda_input.csv"),
@@ -1422,6 +1395,7 @@ def run_step1_operational_anomaly_audit(
     selected_solutions: Optional[List[Dict[str, Any]]] = None,
     sxi_target_override: Optional[float] = None,
     explicit_target_col: Optional[str] = None,
+    custom_target_meta: Optional[Dict[str, Any]] = None,
     exposure_formatted: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
@@ -1645,14 +1619,12 @@ def run_step1_operational_anomaly_audit(
             except Exception:
                 pass
 
-    c1_override = _resolve_c1_session_meta(dataset_id, selected_solutions) if focal_code_for_audit == "C1" else {}
-    if c1_override and not explicit_target_col:
-        explicit_target_col = c1_override.get("target_column") or c1_override.get("target_col")
-    kpi_col, meta = resolve_dashboard_kpi_column(df, focal_code_for_audit, explicit_target_col)
-    if c1_override:
-        for k_m, v_m in c1_override.items():
-            if v_m is not None and k_m in ("name", "direction", "unit", "task_type", "default_target"):
-                meta[k_m] = v_m
+    kpi_col, meta = resolve_dashboard_kpi_column(
+        df,
+        focal_code_for_audit,
+        explicit_target_col,
+        custom_target_meta if focal_code_for_audit == "C1" else None,
+    )
     kpi_name = dashboard_name or meta.get("name", f"{focal_code_for_audit} Operational KPI")
     kpi_dir = meta.get("direction", "decreasing")
     unit_str = meta.get("unit", "%")
@@ -1756,7 +1728,15 @@ def run_step1_operational_anomaly_audit(
         }
 
     # Filter to rows where kpi_col is valid (critical for unified Master Build where base__ and fulfillment__ rows are stacked)
-    num_kpi_full, is_binary_rate = coerce_kpi_series_to_numeric(df[kpi_col], direction=kpi_dir, unit=unit_str)
+    if focal_code_for_audit == "C1":
+        from portal.sxi_engine import encode_dynamic_target
+        num_kpi_full, is_binary_rate = encode_dynamic_target(
+            df[kpi_col],
+            meta.get("task_type", "regression"),
+            meta.get("positive_label"),
+        )
+    else:
+        num_kpi_full, is_binary_rate = coerce_kpi_series_to_numeric(df[kpi_col], direction=kpi_dir, unit=unit_str)
     valid_mask = num_kpi_full.notna()
     working_df = df.loc[valid_mask]
     kpi_num = num_kpi_full.loc[valid_mask]
@@ -2277,16 +2257,13 @@ def run_step1_operational_anomaly_audit(
         "location": [],
         "product": [],
         "category": [],
-        "channel": [],
-        "segment": [],
-        "tier": [],
         "other_segment": [],
     }
     all_hotspots: List[Dict[str, Any]] = []
     min_grp_n = max(5, min(20, int(valid_n * 0.005))) if valid_n >= 50 else max(2, int(valid_n * 0.1))
 
     # Domain-specific segment guardrails: exclude consumer checkout attributes from B2B freight metrics
-    is_inbound = focal_code_for_audit in ("E4", "E6", "E7", "E10", "S2")
+    is_inbound = focal_code_for_audit in ("E4", "E6", "E7", "E10", "E11", "S2")
     is_fulfillment = focal_code_for_audit in ("E1", "E2", "E3", "S1", "S3", "S4", "S5", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12")
 
     forbidden_patterns = set()
@@ -2316,20 +2293,6 @@ def run_step1_operational_anomaly_audit(
     ]
     for osc in other_seg_cols[:3]:
         dim_iter_list.append(("other_segment", osc))
-
-    # Dynamic segment discovery for C1 / arbitrary schemas so WHERE never goes blank
-    if focal_code_for_audit == "C1" or not dim_iter_list:
-        already_cols = {c for _, c in dim_iter_list} | {kpi_col, date_col}
-        for c_dyn in working_df.columns:
-            if c_dyn in already_cols or re.search(r'(^id$|_id$|uuid|guid|email|phone|url)', str(c_dyn).lower()):
-                continue
-            if not pd.api.types.is_numeric_dtype(working_df[c_dyn]) and not pd.api.types.is_bool_dtype(working_df[c_dyn]):
-                nunq = int(working_df[c_dyn].dropna().nunique())
-                if 2 <= nunq <= 25:
-                    dim_iter_list.append(("other_segment", c_dyn))
-                    already_cols.add(c_dyn)
-                    if len(dim_iter_list) >= 4:
-                        break
 
     fleet_tail_rate = max(float(tail_mask.mean()), 1e-4)
 
@@ -2485,10 +2448,7 @@ def run_step1_operational_anomaly_audit(
         elif focal_code_for_audit.startswith("G"):
             dim_priority = ["channel", "campaign", "device", "region", "category"]
         else:
-            dim_priority = [
-                "supplier", "distribution_center", "channel", "segment", "tier",
-                "category", "warehouse", "region", "location", "other_segment",
-            ]
+            dim_priority = ["supplier", "distribution_center", "channel", "category", "warehouse", "region"]
 
         best_dim_key = None
         best_col = None
@@ -2681,6 +2641,7 @@ def run_step1_operational_anomaly_audit(
         "task_type": "classification" if is_binary_rate else task_type,
         "unit": unit_str,
         "is_binary_rate": is_binary_rate,
+        "positive_label": meta.get("positive_label") if focal_code_for_audit == "C1" else None,
         "observed_value": observed_val,
         "target_value": target_val,
         "target_source": target_source,

@@ -44,9 +44,10 @@ DOMAIN_SIGNATURES: Dict[str, List[str]] = {
 # imputed with destructive encoding, or clipped as outliers in raw/protected outputs.
 PROTECTED_KPI_COLUMNS: Set[str] = {
     # Primary & foreign IDs
-    "order_id", "customer_id", "user_pseudo_id", "product_id", "sku_id",
+    "order_id", "customer_id", "user_pseudo_id", "product_id", "sku_id", "sku",
     "supplier_id", "dc_id", "store_id", "shipment_id", "invoice_id",
-    # Execute Order KPIs (E1-E10)
+    # Execute Order KPIs (E1-E11)
+    "went_on_backorder", "backorder_flag", "is_backorder",
     "lead_time_days", "lead_time", "delivery_lead_time", "transit_time",
     "sales_quantity", "order_quantity", "quantity", "units_sold", "demand",
     "purchase_cost", "cost_per_unit", "unit_cost", "total_cost",
@@ -67,6 +68,11 @@ PROTECTED_KPI_COLUMNS: Set[str] = {
     # Get Order KPIs (G1-G10)
     "conversion_flag", "is_converted", "conversions", "session_duration",
     "engagement_time_msec", "purchase_revenue", "bounce_flag",
+    "is_buyer", "totalrevenue", "purchaserevenue", "itemrevenue",
+    "grosspurchaserevenue", "grossitemrevenue", "is_full_price_buyer",
+    "is_repeat_buyer", "is_high_ltv", "itemspurchased_future",
+    "is_churned", "promotion_sensitivity", "days_until_next_purchase",
+    "is_low_activity", "total_price_usd", "gross_sales", "net_sales",
 }
 
 # Segment columns for top-K profiling in EDA

@@ -14,7 +14,10 @@ import pandas as pd
 
 from narration import HostedAgent, active_agent
 
-TABS = ("EDA", "Score", "Correlate", "Decision Tree", "Predictions", "Improve", "Agentic")
+CATALOGUE = json.loads((Path(__file__).parent / "assets" / "catalogue.json").read_text(encoding="utf-8"))
+SOLUTION_TITLES = {item["badge"]: item["display_name"] for item in CATALOGUE}
+
+TABS = ("EDA", "Score", "Correlation Chart", "Decision Tree", "Predictions", "Improve", "Agentic Summary")
 MAX_UPLOAD_MB = 50
 MAX_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 UPLOAD_LIMIT_MESSAGE = f"Choose a file up to {MAX_UPLOAD_MB} MB."
@@ -55,12 +58,12 @@ def read_dataset(path: Path) -> pd.DataFrame:
     from portal.agents.agent1.ingestion import ingest_files
     from portal.agents.agent1.merge_engine import merge_tables
 
-    tables, _ = ingest_files([str(path)], nrows=MAX_ROWS + 1)
-    if sum(len(table.df) for table in tables) > MAX_ROWS:
-        raise ValueError("Use a dataset with no more than 20,000 rows.")
+    tables, _ = ingest_files([str(path)], nrows=MAX_ROWS)
+    if sum(len(table.df) for table in tables) >= MAX_ROWS:
+        raise ValueError("Use a dataset with fewer than 20,000 rows.")
     frame = tables[0].df if len(tables) == 1 else merge_tables(tables)[0]
-    if frame.empty or len(frame) > MAX_ROWS or len(frame.columns) < 2:
-        raise ValueError("Use 1–20,000 data rows and at least two columns.")
+    if frame.empty or len(frame) >= MAX_ROWS or len(frame.columns) < 2:
+        raise ValueError("Use 1–19,999 data rows and at least two columns.")
     return frame
 
 
@@ -69,10 +72,6 @@ def _eda(frame):
         "rows": len(frame),
         "columns": len(frame.columns),
         "missing_cells": int(frame.isna().sum().sum()),
-        "column_summary": {
-            column: {"type": str(frame[column].dtype), "missing": int(frame[column].isna().sum())}
-            for column in frame.columns
-        },
     }
 
 
@@ -81,7 +80,7 @@ def _load_shell():
     configured = os.environ.get("SRIYA_SHELL_ROOT")
     bundled = Path(__file__).resolve().parent / "shell_runtime"
     candidates = [Path(configured)] if configured else [
-        bundled, *(root / "shell_v1_3" for root in roots)
+        bundled, *(root / "Sell-2-Ship-2" for root in roots)
     ]
     shell = next(
         (
@@ -91,7 +90,7 @@ def _load_shell():
         None,
     )
     if shell is None:
-        raise ValueError("The Sell 2 Ship engine is unavailable. Set SRIYA_SHELL_ROOT to shell_v1_3.")
+        raise ValueError("The Sell 2 Ship engine is unavailable. Set SRIYA_SHELL_ROOT to Sell-2-Ship-2.")
     if shell == bundled:
         os.environ["PYTHON_DOTENV_DISABLED"] = "1"
     if str(shell) not in sys.path:
@@ -100,13 +99,24 @@ def _load_shell():
 
 def suggested_targets(frame):
     _load_shell()
-    from portal.sxi_engine import list_custom_target_candidates
+    from portal.sxi_engine import list_dynamic_target_candidates
 
-    candidates = list_custom_target_candidates(frame, max_candidates=8)
-    if candidates:
-        return candidates
-    return [{"target_col": column} for column in frame.columns
-            if frame[column].nunique(dropna=True) > 1][:8]
+    profiles = list_dynamic_target_candidates(frame)
+    usable = [item for item in profiles if frame[item["target_col"]].nunique(dropna=True) > 1
+              and not re.search(r"(^|__)(id|date|timestamp|year|month|day|weekday|weekofyear|row_number)(_|$)|_id$",
+                                item["target_col"], re.IGNORECASE)]
+    usable.sort(key=lambda item: not bool(re.search(
+        r"sales|revenue|cost|margin|delay|lead_time|rate|risk|backorder|defect|profit|score",
+        item["target_col"], re.IGNORECASE,
+    )))
+    return (usable or [item for item in profiles
+                       if frame[item["target_col"]].nunique(dropna=True) > 1])[:8]
+
+
+def target_profile(frame, column):
+    _load_shell()
+    from portal.sxi_engine import inspect_dynamic_target_column
+    return inspect_dynamic_target_column(frame, column)
 
 
 def match_target(columns, text):
@@ -124,21 +134,47 @@ def run_other(path: Path, target: str, direction: str, **kwargs):
     return run_sell(path, "C1", target=target, direction=direction, **kwargs)
 
 
+def format_metric(value, unit):
+    number = f"{value:g}"
+    if unit in ("%", ""):
+        return number + unit
+    if unit in ("$", "₹", "€", "£"):
+        return unit + number
+    return f"{number} {unit}"
+
+
+def _recommended_action(action):
+    if not isinstance(action, dict):
+        return action
+    fields = (
+        ("action", "recommendation"),
+        ("business_impact", "impact"),
+        ("suggestion_method", "method"),
+        ("proposed_solution", "solution"),
+    )
+    result = {}
+    if action.get("insights"):
+        result["insight"] = action["insights"]
+    for primary, fallback in fields:
+        value = action.get(primary) or action.get(fallback)
+        if value:
+            result[primary] = value
+    return result
+
+
 def run_sell(path: Path, code: str, *, target: str | None = None, direction: str = "Decrease",
-             agent: HostedAgent | None = None, on_agent_start=None, csv_path: Path | None = None):
-    """Run the bundled v1.3 workflow and collect display data before cleanup."""
+             agent: HostedAgent | None = None, on_progress=None, csv_path: Path | None = None):
+    """Run the bundled Sell-2-Ship workflow and collect display data before cleanup."""
     _load_shell()
     from portal.agents.agent1 import run_agent1_pipeline
     from portal.agents.react_dashboard_bridge import get_or_run_react_agent_dashboard
-    from portal.agents.sanity_check import run_sanity_check
     from portal.agents.step1_reporting import get_step1_report
-    from portal.agents.step4_financial import align_step4_financial
     from portal.dataset_validator import DatasetIncompatibleError
-    from portal.sxi_engine import build_custom_solution_config, get_solution_config, run_sxi_optimization
+    from portal.sxi_engine import build_dynamic_solution_config, get_solution_config, run_sxi_optimization
 
     run_id = uuid4().hex
     with TemporaryDirectory(prefix="sriya-run-") as work:
-        agent1 = run_agent1_pipeline([str(path)], work, session_id=run_id, selected_solutions=[code.lower()])
+        agent1 = run_agent1_pipeline([str(path)], work, session_id=run_id, selected_solutions=[code.lower()], on_progress=on_progress)
         readiness = agent1["readiness_report"]
         if code != "C1" and readiness["counts"].get("blocked"):
             row = next(iter(readiness.get("solutions", [])), {})
@@ -149,10 +185,13 @@ def run_sell(path: Path, code: str, *, target: str | None = None, direction: str
         if code == "C1":
             if target not in raw.columns or raw[target].nunique(dropna=True) < 2:
                 raise ValueError("Choose a target with at least two distinct values after cleaning.")
-            custom = build_custom_solution_config(raw, target, direction=direction)
+            custom = build_dynamic_solution_config(raw, target, direction=direction)
             selected = [custom]
             meta = {"solution_keys": ["c1"], "custom_solution_cfg": custom}
             (Path(work) / f"session_meta_{run_id}.json").write_text(json.dumps(meta), encoding="utf-8")
+        if on_progress:
+            on_progress("Building your prediction model…")
+        token = active_agent.set(agent)
         try:
             result = run_sxi_optimization(
                 agent1["sxi_df"], code.lower(), output_dir=work,
@@ -160,12 +199,11 @@ def run_sell(path: Path, code: str, *, target: str | None = None, direction: str
             )
         except DatasetIncompatibleError as error:
             raise ValueError(str(error)) from error
-        if csv_path is not None and result.get("download_csv_url"):
-            artifact = Path(work) / f"{result['run_id']}_optimization_results.csv"
-            shutil.copyfile(artifact, csv_path)
+        finally:
+            active_agent.reset(token)
+        if csv_path is not None:
+            shutil.copyfile(agent1["sxi_csv_path"], csv_path)
         dashboard = result.get("dashboard_data") or {}
-        if on_agent_start is not None:
-            on_agent_start()
         current = active_agent.set(agent)
         try:
             agentic = get_or_run_react_agent_dashboard(
@@ -175,62 +213,82 @@ def run_sell(path: Path, code: str, *, target: str | None = None, direction: str
             anomalies = get_step1_report(raw, code, run_id, work)
         finally:
             active_agent.reset(current)
-        providers = dict.fromkeys(
-            provider for provider in (
-                agentic.get("analysis_provider"),
-                (agentic.get("step4_generation") or {}).get("provider"),
-                (anomalies.get("generation") or {}).get("provider"),
-            )
-            if provider and "Local Python" not in provider
-        )
-        if providers:
-            source = ", ".join(providers)
-        elif agent is not None:
-            source = "Local Python · hosted narration unavailable or could not be validated"
-        else:
-            source = "Local Python"
-        agent_sections = agentic.get("step_info") or {}
-        agent_findings = {
-            agent_sections[f"step{step}_name"]: agent_sections[f"step{step}_sub"]
-            for step in range(1, 5)
-            if agent_sections.get(f"step{step}_name") and agent_sections.get(f"step{step}_sub")
-        }
+        step_info = agentic.get("step_info") or {}
         drivers = agentic.get("agentic_interpret_drivers") or []
         impact = agentic.get("agentic_propagation_info") or {}
-        scenarios = agentic.get("agentic_remediation_scenarios") or []
-        aligned = align_step4_financial(code, anomalies, scenarios, drivers=drivers)
-        if aligned:
-            scenarios = aligned["scenarios"]
-        qa = run_sanity_check(df=raw, code=code, step1_report=anomalies, drivers=drivers,
-                              propagation_info=impact, scenarios=scenarios, telemetry=None)
+        related = {
+            title: [{"title": entry.get("dashboard_name") or entry.get("dashboard_code"),
+                     "text": entry.get("detail")}
+                    for entry in impact.get(f"{key}_items", []) if isinstance(entry, dict)
+                    and (entry.get("dashboard_name") or entry.get("dashboard_code")) and entry.get("detail")]
+            for key, title in (("upstream", "Upstream"), ("downstream", "Downstream"))
+        }
+        driver_names = ("PRIMARY DRIVER #1", "SYSTEMIC DRIVER #2", "OPERATIONAL CONTRIBUTOR #3")
+        console = {
+            "Deep Search": {name.title(): anomalies.get(name) for name in ("what", "when", "where")},
+            "Interpret": {
+                rank: {
+                    "name": driver.get("name"),
+                    "Detailed Finding": driver.get("detailed_finding") or driver.get("finding"),
+                    "Remediation Pivot": driver.get("remediation_pivot"),
+                }
+                for rank, driver in zip(driver_names, drivers)
+            },
+            "Reason": related,
+            "Explore": {
+                "Overview": step_info.get("step4_sub"),
+                "Remediation Options": [
+                    {key: item[key] for key in ("title", "owner", "horizon", "bullets", "trade_offs")
+                     if item.get(key)}
+                    for item in (agentic.get("agentic_remediation_scenarios") or [])
+                    if isinstance(item, dict)
+                ],
+            },
+        }
+        recommendation = _recommended_action(dashboard.get("recommended_action"))
         eda = _eda(raw)
         summary = agent1["eda_summary"]
         eda["charts"] = [
             {"title": chart["title"], "png": b64encode(Path(chart["path"]).read_bytes()).decode("ascii")}
             for chart in summary.get("charts", []) if Path(chart["path"]).is_file()
         ]
-        for key in ("numeric_kpi_stats", "segment_profiles", "deep_insights", "time_series_summary"):
+        for key in ("numeric_kpi_stats", "deep_insights"):
             eda[key] = summary.get(key)
         correlation, tree = _model_visuals(
             result, agent1["sxi_df"], run_id, work, custom or get_solution_config(code.lower()),
         )
-        target_name = result.get("target_name") or result.get("target_display")
+        target_name = dashboard.get("target_display") or result.get("target_display") or result.get("target_name")
         unit = (result.get("kpi_unit") or "").strip()
         current = result.get("baseline_kpi")
         goal = result.get("optimized_kpi")
+        goal_direction = {"decreasing": "Decrease", "increasing": "Increase"}[dashboard["direction"]]
+        model_metrics = result.get("model_performance") or {}
+        reported_r2 = model_metrics.get("r2_score")
+        held_out_r2 = model_metrics.get("held_out_r2")
+        reported_auc = model_metrics.get("auc_score")
+        held_out_auc = model_metrics.get("held_out_auc")
+        calibrated = (
+            held_out_r2 is not None and reported_r2 is not None and round(held_out_r2, 2) != reported_r2
+            or held_out_auc is not None and reported_auc is not None and round(held_out_auc, 3) != reported_auc
+        )
+        error_metrics = {
+            label: format_metric(model_metrics[key], suffix)
+            for label, key, suffix in (("WMAPE", "wmape", "%"), ("RMSE", "rmse", unit), ("MAE", "mae", unit))
+            if model_metrics.get(key) is not None
+        }
         return dict(zip(TABS, (
             eda,
-            {"solution": result.get("solution_name"), "task_type": result.get("task_type"),
-             "target": target_name, "goal": result.get("direction"),
+            {"solution": SOLUTION_TITLES.get(code, result.get("solution_name")), "task_type": result.get("task_type"),
+             "target": target_name, "goal": goal_direction,
              f"Current {target_name}": f"{current} {unit}".strip() if current is not None else None,
              f"Target {target_name}": f"{goal} {unit}".strip() if goal is not None else None,
              "current_sxi": result.get("current_sxi_score"), "target_sxi": result.get("target_sxi_score")},
             correlation,
             tree,
-            {"task_type": result.get("task_type"), "metrics": result.get("model_performance") or {},
+            {"task_type": result.get("task_type"), "metrics": model_metrics, "formatted_errors": error_metrics, "desktop_calibrated": calibrated,
              "rows": result.get("predictions") or dashboard.get("predictions") or []},
-            {"recommended_action": dashboard.get("recommended_action"), "scenarios": scenarios},
-            {"analysis_source": source, "executive_findings": agent_findings,
-             "anomaly_audit": anomalies.get("summary"), "drivers": drivers,
-             "downstream_impact": impact, "scenarios": scenarios, "qa": qa},
+            {"recommended_action": recommendation,
+             "generation_source": (dashboard.get("recommended_action") or {}).get("generation_source")
+             if isinstance(dashboard.get("recommended_action"), dict) else None},
+            console,
         )))

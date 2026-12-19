@@ -451,8 +451,8 @@ class FeatureInterpreter:
             X_baseline = X_baseline.reindex(columns=booster_feats, fill_value=0.0)
 
             # 3. Compute Tree SHAP pred_contribs via native XGBoost booster
-            dmat_f = xgb.DMatrix(X_finding.to_numpy(), feature_names=booster.feature_names)
-            dmat_b = xgb.DMatrix(X_baseline.to_numpy(), feature_names=booster.feature_names)
+            dmat_f = xgb.DMatrix(X_finding, feature_names=booster_feats)
+            dmat_b = xgb.DMatrix(X_baseline, feature_names=booster_feats)
 
             contribs_f = booster.predict(dmat_f, pred_contribs=True)
             contribs_b = booster.predict(dmat_b, pred_contribs=True)

@@ -1205,6 +1205,58 @@
         "city",
         "channel"
       ]
+    },
+    "e11": {
+      "id": 11,
+      "code": "E11",
+      "slug": "reduce_back_order_risk",
+      "name": "Reduce Back Order Risk",
+      "stage": "Procurement",
+      "stage_num": 3,
+      "target_column": "went_on_backorder",
+      "target_display": "Backorder Rate (went_on_backorder)",
+      "task_type": "classification",
+      "direction": "decreasing",
+      "improvement_pct": -20,
+      "simple_meaning": "Predict SKU-level backorder risk early using stock on hand, in-transit replenishment, demand forecasts, and supplier performance.",
+      "actionable_drivers": [
+        "national_inv",
+        "in_transit_qty",
+        "lead_time",
+        "min_bank",
+        "pieces_past_due",
+        "perf_6_month_avg",
+        "perf_12_month_avg",
+        "local_bo_qty",
+        "stop_auto_buy"
+      ],
+      "context_drivers": [
+        "forecast_3_month",
+        "forecast_6_month",
+        "forecast_9_month",
+        "sales_1_month",
+        "sales_3_month",
+        "sales_6_month",
+        "sales_9_month",
+        "potential_issue",
+        "deck_risk",
+        "oe_constraint",
+        "ppap_risk",
+        "rev_stop"
+      ],
+      "target_aliases": [
+        "went_on_backorder",
+        "backorder",
+        "is_backorder",
+        "backorder_flag",
+        "wentonbackorder"
+      ],
+      "dashboard_url": "/portal/dashboard/{session_id}?solution=e11",
+      "sample_url": "/portal/samples/Reduce_Back_Order_Risk/",
+      "kpi_name": "Backorder Rate",
+      "kpi_unit": "%",
+      "baseline_default": 1.11,
+      "optimized_default": 0.89
     }
   },
   "stage_feature_hints": {

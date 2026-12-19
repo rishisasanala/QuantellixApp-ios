@@ -181,6 +181,7 @@ class ExecutiveSynthesizer:
             "E8": "Warehouse Stockouts (E8)",
             "E9": "Single-Source Supply Risk (E9)",
             "E10": "PO Non-Compliance (E10)",
+            "E11": "Back Order Risk (E11)",
         }
         sol_title = sol_name_map.get(sol.upper(), f"Solution {sol}")
 
