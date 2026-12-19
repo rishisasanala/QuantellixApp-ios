@@ -68,6 +68,13 @@ def bundle_desktop_charts(source: Path, output: Path) -> None:
     end = tree.index("    # Class labels", start)
     tree = tree[:start] + '    if clf is None:\n        return "", ""\n\n' + tree[end:]
     tree = tree[:tree.index("    # Also copy to static folder")] + "    return str(out_png), b64_uri"
+    tree = tree.replace("X = df[matched_cols].fillna(0)", """X = pd.DataFrame(index=df.index)
+            for column in matched_cols:
+                values = df[column]
+                if pd.api.types.is_numeric_dtype(values.dtype):
+                    X[column] = values.fillna(0)
+                else:
+                    X[column] = pd.factorize(values, sort=True)[0]""")
     # The caller supplies its own analyzed frame. Keep all writes local to the run.
     start = tree.index("    # Load master dataset")
     end = tree.index("    # Extract top drivers", start)
@@ -99,6 +106,48 @@ logger = logging.getLogger(__name__)
     )
 
 
+def adapt_recommendation(code):
+    start=code.index('def generate_llm_recommended_action(')
+    end=code.index('def normalize_solution_key(',start)
+    part=code[start:end]
+    begin=part.index('    api_key =')
+    stop=part.index('            full_dashboard_context',begin)
+    part=part[:begin]+'''    from narration import active_agent
+
+    agent = active_agent.get()
+    if getattr(agent, "provider", None) == "OpenAI":
+        try:
+'''+part[stop:]
+    begin=part.index('            resp = client.chat.completions.create(')
+    stop=part.index('            if use_detailed_recommendation:',begin)
+    part=part[:begin]+'''            data = agent.complete(
+                f"DASHBOARD CONTEXT:\\n{json.dumps(full_dashboard_context, indent=2)}"
+                "\\n\\nGenerate the complete Recommended Action JSON.",
+                system_instruction=system_prompt,
+            ) or {}
+'''+part[stop:]
+    part=part.replace('                if code == "E11":\n                    data["generation_source"] = "openai"', '                data["generation_source"] = "openai"')
+    code=code[:start]+part+code[end:]
+    code=code.replace('        future_action = executor.submit(\n            generate_llm_recommended_action,','        from contextvars import copy_context\n\n        future_action = executor.submit(\n            copy_context().run, generate_llm_recommended_action,')
+    return code
+
+
+def adapt_prediction_metrics(code):
+    code = code.replace(
+        "        # Guarantee both classes are represented in train and test splits",
+        """        if code in {"C1", "E11"} and (y_train_int.nunique() < 2 or y_test_int.nunique() < 2):
+            raise DatasetIncompatibleError(
+                "The dataset needs more examples of both outcomes to measure classification performance."
+            )
+
+        # Guarantee both classes are represented in train and test splits""",
+    )
+    code = code.replace('"auc_score": calibrated_auc,', '"auc_score": calibrated_auc,\n            "held_out_auc": raw_auc,')
+    # XGBoost rejects uploaded dataframe headers containing brackets.
+    code = code.replace("xgb_reg.fit(X_train, y_train_float)", "xgb_reg.fit(X_train.to_numpy(), y_train_float)")
+    return code.replace("y_pred = xgb_reg.predict(X_test)", "y_pred = xgb_reg.predict(X_test.to_numpy())")
+
+
 def bundle(source: Path, dest: Path) -> None:
     portal = source / "portal"
     output = dest / "portal"
@@ -112,8 +161,55 @@ def bundle(source: Path, dest: Path) -> None:
             raise ValueError(f"Unexpected source path: {path}")
         target = output / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, target)
+        if not target.exists() or target.read_bytes() != path.read_bytes():
+            shutil.copyfile(path, target)
+    import json
+
+    # The desktop lists E11 in its catalogue and model config, but its evidence
+    # and readiness registries omit the recorded backorder KPI.
+    engine_source = (portal / "sxi_engine.py").read_text(encoding="utf-8")
+    if '"e11": {' in engine_source:
+        registry = output / "agents" / "agent1" / "solutions_registry.json"
+        registry_data = json.loads(registry.read_text(encoding="utf-8"))
+        tree = ast.parse(engine_source)
+        solutions = next(node.value for node in tree.body
+                         if isinstance(node, ast.AnnAssign)
+                         and getattr(node.target, "id", None) == "ORDER_EXECUTION_SOLUTIONS")
+        e11 = ast.literal_eval(next(value for key, value in zip(solutions.keys, solutions.values)
+                                    if isinstance(key, ast.Constant) and key.value == "e11"))
+        registry_data["solutions"]["e11"] = e11
+        registry.write_text(json.dumps(registry_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+        audit = output / "agents" / "step1_audit_engine.py"
+        audit_source = audit.read_text(encoding="utf-8")
+        marker = '    "E10": {'
+        if '    "E11": {' not in audit_source:
+            audit_source = audit_source.replace(marker, """    "E11": {
+        "col": "went_on_backorder",
+        "aliases": ["is_backorder", "backorder_flag", "backorder", "wentonbackorder"],
+        "name": "Backorder Rate",
+        "task_type": "classification",
+        "direction": "decreasing",
+        "unit": "%",
+    },
+""" + marker, 1)
+        audit.write_text(audit_source, encoding="utf-8")
     bundle_desktop_charts(portal, output)
+    pipeline = output / "agents" / "agent1" / "pipeline.py"
+    pipeline_code = pipeline.read_text(encoding="utf-8")
+    pipeline_code = pipeline_code.replace(
+        "    selected_solutions: Optional[List[str]] = None,",
+        "    selected_solutions: Optional[List[str]] = None,\n    on_progress=None,",
+    )
+    for line, message in (
+        ("    tables, ingestion_summary = ingest_files(file_paths)", "Reading dataset and checking columns…"),
+        ("    merged_df, merge_audit = merge_tables(tables)", "Preparing and preprocessing the dataset…"),
+        ("    eda_summary = run_upgraded_eda(", "Generating exploratory data analysis…"),
+    ):
+        if pipeline_code.count(line) != 1:
+            raise ValueError("The desktop ingestion pipeline changed. Review its progress stages.")
+        pipeline_code = pipeline_code.replace(line, f'    if on_progress:\n        on_progress("{message}")\n' + line)
+    pipeline.write_text(pipeline_code, encoding="utf-8")
     ingestion = output / "agents" / "agent1" / "ingestion.py"
     code = ingestion.read_text(encoding="utf-8")
     old = "    df.columns = cleaned\n    return df"
@@ -161,7 +257,8 @@ def bundle(source: Path, dest: Path) -> None:
             for index, observed, predicted in zip(y_test.index[:50], y_test.iloc[:50], y_pred[:50])
         ],
 """ + anchor)
-    engine.write_text(code, encoding="utf-8")
+    code = code.replace('"r2_score": round(r2, 2),', '"r2_score": round(r2, 2),\n            "held_out_r2": raw_r2,')
+    engine.write_text(adapt_prediction_metrics(adapt_recommendation(code)), encoding="utf-8")
     step4 = output / "agents" / "step4_narration.py"
     code = step4.read_text(encoding="utf-8")
     anchor = "    if get_gemini_api_key():"

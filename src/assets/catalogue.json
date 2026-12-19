@@ -66,7 +66,7 @@
   },
   {
     "badge": "E4",
-    "display_name": "Reduce Lead Time",
+    "display_name": "Reduce Delivery Lead Time",
     "category_label": "Execute Order"
   },
   {
@@ -76,7 +76,7 @@
   },
   {
     "badge": "E6",
-    "display_name": "Reduce Defect Risk",
+    "display_name": "Reduce Inbound Defect Risk",
     "category_label": "Execute Order"
   },
   {
@@ -86,42 +86,47 @@
   },
   {
     "badge": "E8",
-    "display_name": "Inventory Reorder Trigger",
+    "display_name": "Reduce Inventory Stockout Risk",
     "category_label": "Execute Order"
   },
   {
     "badge": "E9",
-    "display_name": "Single-Source Risk Mitigation",
+    "display_name": "Reduce Single-Source Supply Risk",
     "category_label": "Execute Order"
   },
   {
     "badge": "E10",
-    "display_name": "PO Compliance Assurance",
+    "display_name": "Reduce Non-Compliant PO Risk Rate",
+    "category_label": "Execute Order"
+  },
+  {
+    "badge": "E11",
+    "display_name": "Reduce Back Order Risk",
     "category_label": "Execute Order"
   },
   {
     "badge": "F1",
-    "display_name": "Customer Order Acceptance",
+    "display_name": "Reduce Order Failure Rate",
     "category_label": "Order Fulfillment"
   },
   {
     "badge": "F2",
-    "display_name": "Order Validation",
+    "display_name": "Reduce Invalid Orders",
     "category_label": "Order Fulfillment"
   },
   {
     "badge": "F3",
-    "display_name": "Payment Verification",
+    "display_name": "Reduce Payment Failure Rate",
     "category_label": "Order Fulfillment"
   },
   {
     "badge": "F4",
-    "display_name": "Inventory Allocation",
+    "display_name": "Reduce Allocation Failure Rate",
     "category_label": "Order Fulfillment"
   },
   {
     "badge": "F5",
-    "display_name": "Inventory Reservation",
+    "display_name": "Reduce Reservation Failure",
     "category_label": "Order Fulfillment"
   },
   {

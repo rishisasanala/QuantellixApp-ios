@@ -1,5 +1,5 @@
 """
-Data Contracts and Schema Definitions for sriya.ai Agentic AI (Stage 1: UNDERSTAND).
+Data Contracts and Schema Definitions for Quantellix Agentic AI (Stage 1: UNDERSTAND).
 Enforced using Pydantic v2.
 """
 

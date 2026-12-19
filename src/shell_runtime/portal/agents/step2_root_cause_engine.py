@@ -1,6 +1,6 @@
 """
 Universal Step 2 — Evidence-Based Root-Cause Decomposition Engine (WHY It Happened)
-Works across all sriya.ai builds: Execute Order (E1-E10), Service Order (S1-S5),
+Works across all Quantellix builds: Execute Order (E1-E10), Service Order (S1-S5),
 Fulfillment (F1-F12), Get Order (G1-G10), Combined mode, and Master Build.
 
 Key Principles:
@@ -293,6 +293,7 @@ DASHBOARD_PRIORITY_DRIVERS: Dict[str, List[str]] = {
     "E8": ["base__shipping_delay_days", "base__carrier_delay_mins", "base__customs_clearance_hours", "base__weather_severity_index", "base__region"],
     "E9": ["base__damaged_in_transit", "base__wrong_item_shipped", "base__shipping_delay_days", "base__pick_pack_time_mins", "base__category"],
     "E10": ["base__shipping_delay_days", "base__damaged_in_transit", "base__wrong_item_shipped", "base__payment_failed", "base__warehouse_processing_mins"],
+    "E11": ["national_inv", "in_transit_qty", "lead_time", "pieces_past_due", "perf_6_month_avg"],
     "S1": ["base__shipping_delay_days", "base__carrier_delay_mins", "base__customs_clearance_hours", "base__warehouse_processing_mins", "base__shipping_method"],
     "S2": ["base__shipping_delay_days", "base__damaged_in_transit", "base__wrong_item_shipped", "base__return_flag", "base__payment_failed"],
     "S3": ["base__damaged_in_transit", "base__wrong_item_shipped", "base__shipping_delay_days", "base__refund_requested", "base__category"],
@@ -468,7 +469,6 @@ def run_step2_root_cause_decomposition(
     dataset_id: str = "uploaded_dataset",
     selected_solutions: Optional[List[Dict[str, Any]]] = None,
     sxi_drivers: Optional[List[Dict[str, Any]]] = None,
-    max_drivers: int = 3,
 ) -> Dict[str, Any]:
     """
     Executes Universal Step 2 — Evidence-Based Root-Cause Decomposition.
@@ -486,6 +486,11 @@ def run_step2_root_cause_decomposition(
     df = resolve_operational_dataframe(
         df=df,
         dashboard_id=first_sel_code,
+        explicit_target_col=(
+            selected_solutions[0].get("target_column")
+            if selected_solutions and first_sel_code == "C1"
+            else None
+        ),
         dataset_id=dataset_id,
     )
 
@@ -502,6 +507,16 @@ def run_step2_root_cause_decomposition(
             dashboard_name=dashboard_name,
             dataset_id=dataset_id,
             selected_solutions=selected_solutions,
+            explicit_target_col=(
+                selected_solutions[0].get("target_column")
+                if selected_solutions and code_up == "C1"
+                else None
+            ),
+            custom_target_meta=(
+                selected_solutions[0].get("custom_target_meta")
+                if selected_solutions and code_up == "C1"
+                else None
+            ),
         )
 
     evid_pkg = step1_output.get("evidence_package_for_step2", {})
@@ -610,7 +625,15 @@ def run_step2_root_cause_decomposition(
         }
 
     # Prepare active slice where KPI column is non-null
-    num_kpi_full, is_binary_rate = coerce_kpi_series_to_numeric(df[kpi_col], direction=kpi_dir, unit=unit_str)
+    if focal_code == "C1":
+        from portal.sxi_engine import encode_dynamic_target
+        num_kpi_full, is_binary_rate = encode_dynamic_target(
+            df[kpi_col],
+            evid_pkg.get("task_type", "regression"),
+            evid_pkg.get("positive_label"),
+        )
+    else:
+        num_kpi_full, is_binary_rate = coerce_kpi_series_to_numeric(df[kpi_col], direction=kpi_dir, unit=unit_str)
     valid_mask = num_kpi_full.notna()
     working_df = df.loc[valid_mask]
     kpi_num = num_kpi_full.loc[valid_mask]
@@ -1298,9 +1321,7 @@ def run_step2_root_cause_decomposition(
             })
             seen_unv.add(uc["col"].lower())
 
-    # Select top diverse validated findings (default up to 6 so 5+ driver requests work; more when max_drivers > 6)
-    requested_card_cap = max(3, min(12, int(max_drivers or 3)))
-    max_candidates = max(6, requested_card_cap)
+    # Select top diverse validated findings (up to 5, ensuring distinct business titles)
     selected_findings_raw: List[Dict[str, Any]] = []
     used_cols: set = set()
     used_titles: set = set()
@@ -1311,13 +1332,12 @@ def run_step2_root_cause_decomposition(
         selected_findings_raw.append(cand)
         used_cols.add(cand["col"])
         used_titles.add(c_title_norm)
-        if len(selected_findings_raw) >= max_candidates:
+        if len(selected_findings_raw) >= 5:
             break
 
-    # Build structured `root_cause_findings`, `prioritized_root_causes`, and all candidate UI cards
+    # Build structured `root_cause_findings` and `prioritized_root_causes`
     root_cause_findings: List[Dict[str, Any]] = []
     prioritized_root_causes: List[Dict[str, Any]] = []
-    all_ui_driver_cards: List[Dict[str, Any]] = []
     ui_driver_cards: List[Dict[str, Any]] = []
 
     top3_score_sum = sum(max(c["composite_score"], 0.01) for c in selected_findings_raw[:3]) or 1.0
@@ -1327,11 +1347,7 @@ def run_step2_root_cause_decomposition(
         1: "#1 PRIMARY ROOT CAUSE",
         2: "#2 SECONDARY ROOT CAUSE",
         3: "#3 CONTRIBUTING ROOT CAUSE",
-        4: "#4 CONTRIBUTING ROOT CAUSE",
-        5: "#5 CONTRIBUTING ROOT CAUSE",
     }
-    card_colors = ["#dc2626", "#d97706", "#2563eb", "#7c3aed", "#059669", "#0891b2"]
-    card_icons = ["🔴", "🟠", "🔵", "🟣", "🟢", "🔷"]
 
     for idx, fc in enumerate(selected_findings_raw, start=1):
         cause_id = f"RC-{focal_code}-{idx}"
@@ -1371,10 +1387,10 @@ def run_step2_root_cause_decomposition(
             "p_value": round(p_disp, 5),
         })
 
-        # Build UI card for every selected validated finding (`ui_driver_cards` respects `requested_card_cap`)
-        if len(all_ui_driver_cards) < max_candidates:
-            badge_color = card_colors[(idx - 1) % len(card_colors)]
-            icon_char = card_icons[(idx - 1) % len(card_icons)]
+        # Build UI card for Agent Action Console (top 3 root-cause driver cards)
+        if len(ui_driver_cards) < 3:
+            badge_color = "#dc2626" if idx == 1 else ("#d97706" if idx == 2 else "#2563eb")
+            icon_char = "🔴" if idx == 1 else ("🟠" if idx == 2 else "🔵")
             kpi_delta_val = mi.get("kpi_impact_delta", 0.0)
             kpi_d_sign = "+" if kpi_delta_val > 0 else ""
 
@@ -1396,7 +1412,7 @@ def run_step2_root_cause_decomposition(
                 f"Peak impact window: {fc['time_period']}.{hotspot_note}"
             )
 
-            card_obj = {
+            ui_driver_cards.append({
                 "rank": rank_labels.get(idx, f"#{idx} ROOT CAUSE"),
                 "name": fc["cause_name"],
                 "col": fc["col"],
@@ -1415,10 +1431,7 @@ def run_step2_root_cause_decomposition(
                 ),
                 "classification": cls_label,
                 "cause_id": cause_id,
-            }
-            all_ui_driver_cards.append(card_obj)
-            if len(ui_driver_cards) < requested_card_cap:
-                ui_driver_cards.append(card_obj)
+            })
 
     confirmed_cnt = sum(1 for f in root_cause_findings if f["classification"] == "confirmed")
     probable_cnt = sum(1 for f in root_cause_findings if f["classification"] == "probable")
@@ -1767,6 +1780,5 @@ def run_step2_root_cause_decomposition(
         "handoff_to_step3": handoff_to_step3,
         "executive_summary": exec_summary,
         "ui_driver_cards": ui_driver_cards,
-        "all_ui_driver_cards": all_ui_driver_cards or ui_driver_cards,
         "step1_hotspot": step1_hotspot,
     }

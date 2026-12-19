@@ -20,14 +20,14 @@ class AppTests(TestCase):
         home = page.add.call_args.args[0].content.content
         self.assertEqual(
             [card.content.controls[-1].content for card in home.controls[1].controls[2].controls],
-            ["Sell 2 Ship", "Other/s"],
+            ["Sell 2 Ship", "Other"],
         )
-        self.assertEqual(len(CATALOGUE), 37)
+        self.assertEqual(len(CATALOGUE), 38)
 
     @skipUnless(os.environ.get("SRIYA_TEST_SHELL") == "1", "requires the bundled shell")
     def test_c1_regression_and_classification(self):
         frame = delivery_sample()
-        frame["is_high_delay"] = (frame["lead_time_days"] > 10).astype(int)
+        frame["is_high_delay"] = (frame["lead_time_days"] > 10).map({True: "Yes", False: "No"})
         with TemporaryDirectory() as directory:
             path = Path(directory) / "custom.csv"
             for target, expected in (("lead_time_days", "regression"), ("is_high_delay", "classification")):
@@ -37,7 +37,7 @@ class AppTests(TestCase):
                     self.assertEqual(tuple(result), TABS)
                     self.assertEqual(result["Score"]["task_type"], expected)
                     self.assertTrue(result["Predictions"]["rows"])
-                    self.assertTrue(result["Correlate"]["png"])
+                    self.assertTrue(result["Correlation Chart"]["png"])
                     self.assertTrue(result["Decision Tree"]["png"])
                     self.assertTrue(result["EDA"]["charts"])
                     for tab, payload in result.items():
@@ -90,7 +90,8 @@ class AppTests(TestCase):
             result = run_sell(path, "E4")
         self.assertEqual(tuple(result), TABS)
         self.assertTrue(result["Predictions"]["metrics"])
-        self.assertTrue(result["Agentic"]["anomaly_audit"])
-        self.assertTrue(result["Agentic"]["drivers"])
-        self.assertTrue(result["Agentic"]["scenarios"])
-        self.assertIn("overall_status", result["Agentic"]["qa"])
+        console = result["Agentic Summary"]
+        self.assertEqual(tuple(console), ("Deep Search", "Interpret", "Reason", "Explore"))
+        self.assertTrue(console["Interpret"])
+        self.assertEqual(tuple(console["Deep Search"]), ("What", "When", "Where"))
+        self.assertNotIn("Validation status", console["Explore"])

@@ -22,6 +22,7 @@ def run_agent1_pipeline(
     extra_protected_cols: Optional[Set[str]] = None,
     save_csvs: bool = True,
     selected_solutions: Optional[List[str]] = None,
+    on_progress=None,
 ) -> Dict[str, Any]:
     """
     Execute the complete Agent 1 pipeline on 1..N CSV/Excel files.
@@ -34,9 +35,13 @@ def run_agent1_pipeline(
     os.makedirs(session_dir, exist_ok=True)
 
     # 1. Multi-file ingestion & schema profiling
+    if on_progress:
+        on_progress("Reading dataset and checking columns…")
     tables, ingestion_summary = ingest_files(file_paths)
 
     # 2. Intelligent lossless merge (with & without primary key)
+    if on_progress:
+        on_progress("Preparing and preprocessing the dataset…")
     merged_df, merge_audit = merge_tables(tables)
 
     # 3. Leakage-safe cleaning & dual-output preprocessing
@@ -53,6 +58,8 @@ def run_agent1_pipeline(
     column_roles = cleaning_audit.pop("column_roles", {})
 
     # 4. Upgraded Automated EDA
+    if on_progress:
+        on_progress("Generating exploratory data analysis…")
     eda_summary = run_upgraded_eda(
         raw_df=raw_df,
         sxi_df=sxi_df,

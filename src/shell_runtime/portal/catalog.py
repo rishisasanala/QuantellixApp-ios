@@ -1,5 +1,5 @@
 """
-Service Order catalog — 5 solutions, $99 / 1 credit each.
+Service Order catalog — 5 solutions, $1000 / 1 credit each.
 
 Same marketplace flow as Obtain Order. Targets come from the ecommerce
 order-lifecycle dataset (delivery, fraud, tickets, returns, payment failures).
@@ -371,6 +371,21 @@ UNIFIED_SOLUTIONS: dict[str, dict[str, Any]] = {
         "illustration": "portal/illustrations/s5_profit.png",
         "description": "Eliminate unauthorized purchase order discrepancies with automated 3-way matching governance.",
     },
+    "e11": {
+        "slug": "e11",
+        "business_id": 28,
+        "badge": "E11",
+        "display_name": "Reduce Back Order Risk",
+        "category": "order_execution",
+        "category_label": "Execute Order",
+        "dashboards": 1,
+        "credits": 1,
+        "price_usd": SOLUTION_PRICE_USD,
+        "pack": "oe",
+        "mode": "sxi_ml",
+        "illustration": "portal/illustrations/s4_returns.png",
+        "description": "Predict SKU-level backorder probability early using inventory, in-transit stock, demand forecasts, and supplier performance.",
+    },
 
     # -------------------------------------------------------------
     # Module 2: Order Fulfillment (12 Solutions - F1 to F12)
@@ -654,9 +669,6 @@ UNIFIED_SOLUTIONS: dict[str, dict[str, Any]] = {
             "and auto-retry rules before authorization attempts."
         ),
     },
-    # -------------------------------------------------------------
-    # Module 4: Other Use Cases (Dynamic Custom Dataset Target - C1)
-    # -------------------------------------------------------------
     "other_use_cases": {
         "slug": "other_use_cases",
         "business_id": 28,
@@ -669,10 +681,9 @@ UNIFIED_SOLUTIONS: dict[str, dict[str, Any]] = {
         "price_usd": SOLUTION_PRICE_USD,
         "pack": "custom",
         "mode": "custom_dynamic",
-        "illustration": "portal/illustrations/s1_delivery.png",
         "description": (
-            "Upload any CSV or Excel dataset, choose your target variable and Increment/Decrement goal, "
-            "and dynamically generate a full SXI Dashboard & Agentic Summary."
+            "Upload any CSV or Excel dataset, select a target column and Increment/Decrement goal, "
+            "and run the full classification or regression SXI pipeline."
         ),
     },
 }

@@ -275,10 +275,11 @@ def detect_dataset_primary_domain(df: pd.DataFrame) -> Dict[str, Any]:
             ]
         },
         "Execute Order (Demand & Procurement)": {
-            "codes": ["E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10"],
+            "codes": ["E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E9", "E10", "E11"],
             "keywords": [
                 "forecast", "stockout", "leadtime", "leakage", "purchasecost",
-                "reorder", "supplier", "vendor", "po_compliance", "stockonhand", "demand"
+                "reorder", "supplier", "vendor", "po_compliance", "stockonhand", "demand",
+                "backorder", "went_on_backorder", "national_inv", "in_transit_qty", "min_bank"
             ]
         },
         "Service Order (Customer Care)": {

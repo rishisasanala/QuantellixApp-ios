@@ -1,8 +1,8 @@
 """
 Credit pack pricing for the portal.
 
-1 credit = 1 solution run ($1 / credit).
-99 credits = $99 recharge pack ($99 per dashboard across all 38 solutions in the marketplace).
+1 credit = 1 solution run = $1,000 list.
+Packs: 1 / 3 / 5 / 10 with 0% / 5% / 10% / 15% discount.
 Credits expire 30 days from purchase.
 """
 from __future__ import annotations
@@ -13,15 +13,7 @@ from typing import Any
 
 from django.utils import timezone
 
-CURRENCY_SYMBOL = "$"
-CURRENCY_CODE = "usd"
-TOTAL_CATALOG_DASHBOARDS = 38
-RECHARGE_BUNDLE_INR = Decimal("99.00")
-RECHARGE_BUNDLE_USD = RECHARGE_BUNDLE_INR
-RECHARGE_BUNDLE_CREDITS = 99
-UNIT_CREDIT_PRICE_INR = Decimal("1.00")
-SOLUTION_PRICE_USD = Decimal("99.00")
-SOLUTION_PRICE_INR = SOLUTION_PRICE_USD
+SOLUTION_PRICE_USD = Decimal("1000.00")
 CREDIT_VALIDITY_DAYS = 30
 TERMS_VERSION = "2026-03-04"
 TERMS_EFFECTIVE_DATE = "4 March 2026"
@@ -30,40 +22,40 @@ TERMS_EFFECTIVE_DATE = "4 March 2026"
 RECOMMENDED_SLUG = "delivery_performance"
 
 CREDIT_PACKS: dict[str, dict[str, Any]] = {
-    "99": {
-        "sku": "99",
-        "qty": 99,
+    "1": {
+        "sku": "1",
+        "qty": 1,
         "discount_pct": Decimal("0"),
-        "label": "99 credits ($99)",
-        "blurb": "Standard $99 recharge pack — 99 credits ($1.00/credit; $99 per dashboard across all 38 solutions).",
+        "label": "1 credit",
+        "blurb": "Run one solution.",
     },
-    "198": {
-        "sku": "198",
-        "qty": 198,
-        "discount_pct": Decimal("0"),
-        "label": "198 credits ($198)",
-        "blurb": "2× $99 recharge pack — 198 solution runs.",
+    "3": {
+        "sku": "3",
+        "qty": 3,
+        "discount_pct": Decimal("5"),
+        "label": "3 credits",
+        "blurb": "5% off — good starter bundle.",
     },
-    "297": {
-        "sku": "297",
-        "qty": 297,
-        "discount_pct": Decimal("0"),
-        "label": "297 credits ($297)",
-        "blurb": "3× $99 recharge pack — 297 solution runs.",
+    "5": {
+        "sku": "5",
+        "qty": 5,
+        "discount_pct": Decimal("10"),
+        "label": "5 credits",
+        "blurb": "10% off — mid-size bundle.",
     },
-    "495": {
-        "sku": "495",
-        "qty": 495,
-        "discount_pct": Decimal("0"),
-        "label": "495 credits ($495)",
-        "blurb": "5× $99 recharge pack — 495 solution runs.",
+    "10": {
+        "sku": "10",
+        "qty": 10,
+        "discount_pct": Decimal("15"),
+        "label": "10 credits",
+        "blurb": "15% off — full catalog pack.",
     },
 }
 
 
 def list_packs() -> list[dict[str, Any]]:
     out = []
-    for sku in ("99", "198", "297", "495"):
+    for sku in ("1", "3", "5", "10"):
         out.append(pack_quote(sku))
     return out
 
@@ -74,7 +66,7 @@ def pack_quote(sku: str) -> dict[str, Any]:
         raise KeyError(f"Unknown pack sku: {sku}")
     qty = int(base["qty"])
     discount = Decimal(base["discount_pct"])
-    list_usd = UNIT_CREDIT_PRICE_INR * qty
+    list_usd = SOLUTION_PRICE_USD * qty
     paid_usd = (list_usd * (Decimal("100") - discount) / Decimal("100")).quantize(Decimal("0.01"))
     return {
         **base,
@@ -88,17 +80,17 @@ def pack_quote(sku: str) -> dict[str, Any]:
 def suggested_pack_for_credits(needed: int) -> dict[str, Any]:
     """Smallest pack whose qty covers `needed` credits."""
     n = max(1, int(needed or 1))
-    for sku in ("99", "198", "297", "495"):
+    for sku in ("1", "3", "5", "10"):
         q = pack_quote(sku)
         if q["qty"] >= n:
             return q
-    return pack_quote("99")
+    return pack_quote("10")
 
 
 def encode_composition(comp: dict[str, int]) -> str:
-    """Stable form key, e.g. {'99': 1} -> '99x1'."""
+    """Stable form key, e.g. {'3': 1, '1': 1} -> '3x1+1x1'."""
     parts = []
-    for sku in ("495", "297", "198", "99"):
+    for sku in ("10", "5", "3", "1"):
         count = int(comp.get(sku) or 0)
         if count > 0:
             parts.append(f"{sku}x{count}")
@@ -133,13 +125,21 @@ def parse_composition(raw: str) -> dict[str, int]:
 
 def composition_label(comp: dict[str, int]) -> str:
     bits: list[str] = []
-    for sku in ("495", "297", "198", "99"):
+    for sku in ("10", "5", "3", "1"):
         count = int(comp.get(sku) or 0)
         if count <= 0:
             continue
-        bits.append(f"{count}×{sku}" if count > 1 else sku)
+        if sku == "1":
+            bits.append(f"{count}×1" if count > 1 else "1")
+        else:
+            bits.append(f"{count}×{sku}" if count > 1 else sku)
     if not bits:
         return "credits"
+    if len(bits) == 1 and bits[0] == "1":
+        return "1 credit"
+    if len(bits) == 1 and bits[0].endswith("×1"):
+        n = int(comp.get("1") or 1)
+        return f"{n} × 1 credit" if n > 1 else "1 credit"
     if len(bits) == 1 and "×" not in bits[0]:
         return f"{bits[0]} credits"
     return " + ".join(bits) + " credits"
@@ -150,7 +150,7 @@ def quote_composition(comp: dict[str, int]) -> dict[str, Any]:
     list_usd = Decimal("0")
     paid_usd = Decimal("0")
     clean: dict[str, int] = {}
-    for sku in ("495", "297", "198", "99"):
+    for sku in ("10", "5", "3", "1"):
         count = int(comp.get(sku) or 0)
         if count <= 0:
             continue
@@ -170,38 +170,153 @@ def quote_composition(comp: dict[str, int]) -> dict[str, Any]:
         "unit_effective_usd": (paid_usd / credits).quantize(Decimal("0.01")) if credits else paid_usd,
         "label": composition_label(clean),
         "sku": next(iter(clean)) if len(clean) == 1 else "mix",
-        "units": 1,
+        "units": clean.get("1", 1) if clean.keys() == {"1"} else 1,
     }
 
 
 def shortfall_purchase_options(needed: int) -> list[dict[str, Any]]:
-    """Best USD recharge packs that cover a shortfall (minimum $99 / 99 credits)."""
-    n = max(1, int(needed or 1))
+    """Best pack mixes that cover a shortfall (1–10+).
+
+    Examples for need=4:
+      - 3 + 1 credits ($2,850)  ← usually cheapest
+      - 4 × 1 credit ($4,000)
+      - 5 credits ($4,500)
+      - 10 credits ($8,500)
+    """
+    n = max(1, min(int(needed or 1), 20))
+    candidates: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def _add(comp: dict[str, int]) -> None:
+        try:
+            quoted = quote_composition(comp)
+        except ValueError:
+            return
+        if quoted["credits"] < n:
+            return
+        key = quoted["composition_key"]
+        if key in seen:
+            return
+        seen.add(key)
+        leftover = int(quoted["credits"]) - n
+        parts = sum(int(v) for v in quoted["composition"].values())
+        # Multi-pack mixes should stay tight; single packs may leave spares.
+        if parts > 1 and leftover > 1:
+            return
+        candidates.append(
+            {
+                **quoted,
+                "leftover": leftover,
+                "exact": leftover == 0,
+                "parts": parts,
+                "blurb": (
+                    "Exact credits for this selection."
+                    if leftover == 0
+                    else f"Covers this selection with {leftover} spare."
+                ),
+                "discount_pct": Decimal("0"),
+                "suggested": False,
+                "covers": True,
+            }
+        )
+
+    # Enumerate pack mixes (sizes are small, so brute force is fine).
+    for c10 in range(0, 3):
+        for c5 in range(0, 4):
+            for c3 in range(0, 6):
+                base = 10 * c10 + 5 * c5 + 3 * c3
+                if base > n + 6:
+                    continue
+                ones = max(0, n - base)
+                comp: dict[str, int] = {}
+                if c10:
+                    comp["10"] = c10
+                if c5:
+                    comp["5"] = c5
+                if c3:
+                    comp["3"] = c3
+                if ones:
+                    comp["1"] = ones
+                if comp:
+                    _add(comp)
+
+    # Always offer each single covering pack (1/3/5/10) even with more leftover.
+    for sku in ("1", "3", "5", "10"):
+        q = pack_quote(sku)
+        if int(q["qty"]) >= n:
+            _add({sku: 1})
+    # Exact all-ones (already covered by enum, but keep explicit for n=1).
+    _add({"1": n})
+
+    if not candidates:
+        _add({"1": n})
+
+    candidates.sort(
+        key=lambda row: (
+            row["paid_usd"],
+            row["leftover"],
+            row["parts"],
+            row["credits"],
+        )
+    )
+    if not candidates:
+        return []
+
+    best = candidates[0]
+    best["suggested"] = True
+    if "Best price" not in best["blurb"]:
+        best["blurb"] = best["blurb"] + " Best price for this selection."
+
+    # One best mix (when it is a mix), plus the four predefined packs 1 / 3 / 5 / 10.
     picked: list[dict[str, Any]] = []
-    best_found = False
-    for sku in ("99", "198", "297", "495"):
+    picked_keys: set[str] = set()
+
+    def _take(row: dict[str, Any]) -> None:
+        key = row["composition_key"]
+        if key in picked_keys:
+            return
+        picked_keys.add(key)
+        picked.append(row)
+
+    # Prefer showing a MIX best-price only when it is actually a multi-part mix.
+    # If the cheapest option is already a single predefined pack, it appears below.
+    if best["parts"] > 1:
+        _take(best)
+
+    for sku in ("1", "3", "5", "10"):
         q = pack_quote(sku)
         quoted = quote_composition({sku: 1})
         leftover = max(0, int(quoted["credits"]) - n)
         covers = int(quoted["credits"]) >= n
-        is_best = covers and not best_found
-        if is_best:
-            best_found = True
-        picked.append(
-            {
-                **quoted,
-                "leftover": leftover,
-                "exact": leftover == 0 and covers,
-                "parts": 1,
-                "blurb": q["blurb"],
-                "discount_pct": q["discount_pct"],
-                "suggested": is_best,
-                "covers": covers,
-                "unit_effective_usd": q["unit_effective_usd"],
-            }
+        row = {
+            **quoted,
+            "leftover": leftover,
+            "exact": leftover == 0 and covers,
+            "parts": 1,
+            "blurb": q["blurb"],
+            "discount_pct": q["discount_pct"],
+            "suggested": False,
+            "covers": covers,
+            "unit_effective_usd": q["unit_effective_usd"],
+        }
+        # If this pack is the overall cheapest cover, mark it best price.
+        if quoted["composition_key"] == best["composition_key"]:
+            row["suggested"] = True
+            row["blurb"] = (
+                ("Exact credits for this selection. Best price for this selection.")
+                if leftover == 0
+                else f"Covers this selection with {leftover} spare. Best price for this selection."
+            )
+        _take(row)
+
+    picked.sort(
+        key=lambda row: (
+            0 if row.get("suggested") else 1,
+            0 if row.get("parts", 1) > 1 else 1,
+            {"1": 0, "3": 1, "5": 2, "10": 3}.get(row.get("sku"), 9),
+            row["paid_usd"],
         )
-    if not best_found and picked:
-        picked[0]["suggested"] = True
+    )
     return picked
 
 

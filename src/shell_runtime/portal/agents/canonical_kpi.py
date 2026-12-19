@@ -13,7 +13,7 @@ def resolve_recorded_kpi(df, code):
         return None
     # A total across mixed currencies and forecast accuracy require distinct
     # metric definitions; never coerce them into a per-row outcome.
-    if code in {'E1', 'G2'}:
+    if code in {'E1', 'G2', 'C1'}:
         return None
     col, meta, values, binary = _metric(df, code)
     if col is None or not values.notna().any():
@@ -112,47 +112,10 @@ def model_matches_recorded_kpi(code, model_data, metric):
                 and np.isclose(model['model_observed'], expected_observed))
 
 
-def _load_reconcile_dataset(session_id, uploads_dir, memory_df=None, request_version=None):
-    """Load the exact dataset version matching `request_version` (?version=1, ?rerun_v=N, or active working_latest)."""
-    from pathlib import Path
-    from portal.dashboard_cache import read_csv_cached
-    from portal.agents.step1_reporting import load_step1_dataset
-
-    s_clean = "".join(ch for ch in str(session_id or "") if ch.isalnum() or ch in ("_", "-"))
-    if uploads_dir and s_clean:
-        base = Path(uploads_dir)
-        if request_version is not None:
-            try:
-                from portal.support_agent.history_store import resolve_versioned_file
-
-                snap_ws = resolve_versioned_file(
-                    session_id,
-                    ["working_snapshot.csv"],
-                    int(request_version),
-                    uploads_dir=str(uploads_dir),
-                )
-                if snap_ws and snap_ws.is_file():
-                    frame = read_csv_cached(str(snap_ws), low_memory=False)
-                    if frame is not None and not frame.empty:
-                        return frame
-            except Exception:
-                pass
-        if request_version is None or int(request_version) >= 2:
-            work_csv = base / f"eda_{s_clean}" / "working_latest.csv"
-            if work_csv.is_file():
-                try:
-                    frame = read_csv_cached(str(work_csv), low_memory=False)
-                    if frame is not None and not frame.empty:
-                        return frame
-                except Exception:
-                    pass
-    return load_step1_dataset(session_id, uploads_dir, memory_df)
-
-
-def reconcile_dashboard_response(response, session_id, code, model_data, uploads_dir, memory_df=None, request_version=None):
+def reconcile_dashboard_response(response, session_id, code, model_data, uploads_dir, memory_df=None):
     """Prevent old, differently scoped model numbers from masquerading as observations."""
     from bs4 import BeautifulSoup
-    from portal.agents.step1_reporting import build_step1_evidence, _render
+    from portal.agents.step1_reporting import build_step1_evidence, load_step1_dataset, _render
     if getattr(response, 'status_code', None) != 200 or getattr(response, 'streaming', False):
         return response
     code = str(code).upper()
@@ -160,13 +123,8 @@ def reconcile_dashboard_response(response, session_id, code, model_data, uploads
         return response  # S2 has its own equivalent reconciliation.
     if code in {'E1', 'G2', 'C1'}:
         return response
-    req_ver = request_version
-    if req_ver is None and isinstance(model_data, dict):
-        ctx_ver = (model_data.get('support_rerun_context') or {}).get('version')
-        if str(ctx_ver or '').isdigit():
-            req_ver = int(ctx_ver)
     try:
-        df = _load_reconcile_dataset(session_id, uploads_dir, memory_df, request_version=req_ver)
+        df = load_step1_dataset(session_id, uploads_dir, memory_df)
         metric = resolve_recorded_kpi(df, code)
     except Exception:
         df, metric = None, None

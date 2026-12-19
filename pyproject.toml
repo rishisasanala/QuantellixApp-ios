@@ -1,14 +1,20 @@
 [project]
 name = "sriyaapp"
-version = "0.1.0"
+version = "0.1.2"
 requires-python = ">=3.10"
 dependencies = ["flet==1.1.4", "numpy", "pandas", "scikit-learn", "openpyxl", "matplotlib", "pydantic>=2,<3", "PyYAML", "python-dotenv", "Django"]
 
 [tool.flet]
-product = "SriyaAi"
+product = "SriyaAI"
+build_number = 2
 
 [tool.flet.app]
 path = "src"
 
 [tool.flet.android]
+adaptive_icon_background = "#12284B"
 extract_packages = ["sklearn", "matplotlib"]
+
+[tool.flet.android.splash]
+color = "#12284B"
+dark_color = "#12284B"

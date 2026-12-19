@@ -15,6 +15,7 @@ Data Binding Invariants:
 """
 
 import glob
+import html
 import json
 import logging
 import math
@@ -1141,380 +1142,6 @@ UNIVERSAL_LIFECYCLE_STAGE: Dict[str, int] = {
 }
 
 
-def _discover_dynamic_column_propagation(
-    focal_code: str,
-    focal_col: Optional[str],
-    s_focal: Optional[pd.Series],
-    master_df: Optional[pd.DataFrame],
-    direction: str = "decreasing",
-    exposure_formatted: str = "",
-    exposure_dollars: Optional[float] = None,
-    correlation_threshold: float = 0.04,
-    step1_breach_mask: Optional[pd.Series] = None,
-    cohort_adj: str = "underperforming",
-    baseline_adj: str = "baseline",
-    date_col: Optional[str] = None,
-    present_solutions: Optional[Dict[str, Dict[str, Any]]] = None,
-    top_supplier: str = "Primary Segment",
-    top_dc: str = "Primary Group",
-    top_category: str = "Target Cohort",
-    active_corridor: str = "Dataset Scope",
-) -> Dict[str, Any]:
-    """
-    Hybrid Upstream & Downstream discovery engine for arbitrary C1 datasets
-    (both classification and regression).
-    1) Discovers correlated platform use cases present in the uploaded dataset
-       (E1-E10, G1-G10, S1-S5, F1-F12 via `present_solutions`).
-    2) Discovers correlated numeric (Pearson/Spearman) and categorical (ANOVA eta)
-       columns across remaining dataset attributes.
-    Combines both into verified Upstream Drivers/Use Cases and Downstream Impacts/Use Cases.
-    """
-    from scipy import stats
-
-    if master_df is None or master_df.empty or not focal_col or s_focal is None or s_focal.notna().sum() < 10:
-        return {
-            "upstream_items": [],
-            "downstream_items": [],
-            "total_present_solutions": 0,
-            "focal_code": focal_code,
-            "focal_col": focal_col,
-            "analysis_status": "insufficient_data",
-        }
-
-    downstream_kw = re.compile(
-        r'(revenue|profit|sales|margin|cost|loss|leakage|ltv|aov|roi|refund|return|churn|attrition|'
-        r'ticket|reopen|csat|rating|nps|satisfaction|breach|late|delay|fail|failure|cancel|claim|'
-        r'reject|fraud|defect|complaint|default|overdue|escalation|retention|conversion|reorder|stockout|backorder)',
-        re.IGNORECASE,
-    )
-    upstream_kw = re.compile(
-        r'(spend|budget|marketing|campaign|discount|promo|price|tier|count|volume|qty|credit_score|income|salary|'
-        r'quantity|hours|hrs|duration|distance|weight|lead|stock|inventory|capacity|staff|experience|tenure|'
-        r'agent|headcount|doc|missing|check|verify|step|stage|process|queue|wait|age|channel|region|'
-        r'frequency|visits|clicks|impressions|sessions|attempts|retries|score|utilization)',
-        re.IGNORECASE,
-    )
-
-    candidates: List[Dict[str, Any]] = []
-    relaxed_candidates: List[Dict[str, Any]] = []
-    focal_low = str(focal_col).strip().lower()
-    focal_disp = _format_feature_title(focal_col)
-    uc_matched_cols: set[str] = set()
-
-    def _compute_tlcc_role(is_cat_flag: bool, s_cand_series: Optional[pd.Series]) -> Tuple[Optional[str], int, str]:
-        if is_cat_flag or not date_col or date_col not in master_df.columns or s_cand_series is None:
-            return None, 0, ""
-        try:
-            sub_dt = pd.DataFrame({
-                "dt": pd.to_datetime(master_df[date_col], errors="coerce"),
-                "f": s_focal,
-                "c": s_cand_series,
-            }).dropna()
-            if len(sub_dt) >= 15:
-                daily = sub_dt.groupby("dt")[["f", "c"]].mean().dropna()
-                if len(daily) >= 6:
-                    base_r = abs(float(daily["f"].corr(daily["c"])))
-                    for sk in (1, 2, 3):
-                        up_r = abs(float(daily["f"].corr(daily["c"].shift(sk))))
-                        dn_r = abs(float(daily["f"].shift(sk).corr(daily["c"])))
-                        if up_r > base_r + 0.05 and up_r >= dn_r:
-                            return "upstream", sk, f"+{sk}-Day Leading Driver"
-                        if dn_r > base_r + 0.05 and dn_r > up_r:
-                            return "downstream", sk, f"+{sk}-Day Downstream Impact"
-        except Exception:
-            pass
-        return None, 0, ""
-
-    def _compute_cohort_note(s_cand_series: Optional[pd.Series], label_str: str, r_v: float, p_v: float) -> str:
-        if not isinstance(step1_breach_mask, pd.Series) or len(step1_breach_mask) == 0 or s_cand_series is None:
-            return ""
-        try:
-            al = step1_breach_mask.reindex(s_cand_series.index).fillna(False).astype(bool)
-            bv = s_cand_series.loc[al & s_cand_series.notna()]
-            nv = s_cand_series.loc[(~al) & s_cand_series.notna()]
-            if len(bv) >= 3 and len(nv) >= 3:
-                return (
-                    f" Across {len(bv):,} {cohort_adj} rows, {label_str} shifts to "
-                    f"{float(bv.mean()):.2f} vs. {float(nv.mean()):.2f} across {len(nv):,} {baseline_adj} rows "
-                    f"(r={r_v:+.2f}, p={p_v:.4f})."
-                )
-        except Exception:
-            pass
-        return ""
-
-    # 1. Correlated Other Platform Use Cases (E1-E10, G1-G10, S1-S5, F1-F12) present in dataset
-    for uc_code, uc_info in (present_solutions or {}).items():
-        if str(uc_code).upper() == "C1":
-            continue
-        uc_col = str(uc_info.get("col") or "").strip()
-        s_uc = uc_info.get("series")
-        spec = uc_info.get("spec") or ALL_SOLUTION_DEFINITIONS.get(uc_code, {})
-        if not uc_col or s_uc is None or uc_col.lower() == focal_low:
-            continue
-        valid_mask = s_focal.notna() & s_uc.notna()
-        if int(valid_mask.sum()) < 10 or s_focal[valid_mask].nunique() < 2 or s_uc[valid_mask].nunique() < 2:
-            continue
-        try:
-            r_raw, p_raw = stats.pearsonr(s_focal[valid_mask], s_uc[valid_mask])
-            r_val = float(r_raw)
-            p_val = float(p_raw) if not np.isnan(p_raw) else 1.0
-            rho_raw, _ = stats.spearmanr(s_focal[valid_mask], s_uc[valid_mask])
-            rho_val = float(rho_raw) if not np.isnan(rho_raw) else r_val
-        except Exception:
-            continue
-        abs_r = abs(r_val)
-        eff_r = max(abs_r, abs(rho_val))
-        is_strong_uc = (not np.isnan(eff_r)) and (eff_r >= correlation_threshold) and (p_val < 0.10 or eff_r >= 0.15)
-        if np.isnan(eff_r):
-            continue
-
-        uc_matched_cols.add(uc_col.lower())
-        uc_matched_cols.add(normalize_feature_name(uc_col))
-        score = round(min(99.0, max(12.0 if is_strong_uc else 4.0, eff_r * 100.0)), 1)
-        role_side, lead_time_days, lead_time_badge = _compute_tlcc_role(False, s_uc)
-        if role_side is None:
-            spec_role = str(spec.get("role") or "").lower()
-            uc_stage = UNIVERSAL_LIFECYCLE_STAGE.get(uc_code, 20)
-            if spec_role in ("upstream", "downstream"):
-                role_side = spec_role
-            elif uc_stage >= 28:
-                role_side = "downstream"
-            elif uc_stage <= 26:
-                role_side = "upstream"
-            else:
-                role_side = "downstream" if downstream_kw.search(uc_col.lower()) and not upstream_kw.search(uc_col.lower()) else "upstream"
-
-        cohort_shift_note = _compute_cohort_note(s_uc, spec.get("name", uc_code), r_val, p_val)
-        corr_verb = "positively associated with" if r_val > 0 else "inversely correlated with"
-        uc_name = spec.get("name", uc_code)
-        stat_desc = f"statistically {corr_verb}" if is_strong_uc else f"empirically ranked against"
-        uc_entry = {
-            "is_use_case": True,
-            "role_hint": role_side,
-            "code": uc_code,
-            "dashboard_code": uc_code,
-            "dashboard_name": f"{uc_code} • {uc_name}",
-            "score": score,
-            "correlation_r": round(r_val, 3),
-            "correlation_p": round(p_val, 4),
-            "correlation_rho": round(rho_val, 3),
-            "is_nonlinear": bool((abs(rho_val) - abs_r) >= 0.05),
-            "nonlinear_badge": "Non-Linear Relationship" if (abs(rho_val) - abs_r) >= 0.05 else "",
-            "lead_time_days": lead_time_days,
-            "lead_time_badge": lead_time_badge,
-            "correlation_display": f"r = {r_val:+.2f}",
-            "matched_feature": uc_col,
-            "cohort_shift_note": cohort_shift_note,
-            "heading": f"{uc_name} ({uc_code}) ↔ {focal_disp}",
-            "detail": (
-                f"Use case {uc_code} ({uc_name}, tracked via column `{uc_col}`) is {stat_desc} "
-                f"target `{focal_col}` (strength {score:.1f}%, Pearson r={r_val:+.2f}, Spearman ρ={rho_val:+.2f}, p={p_val:.4f})."
-                f"{cohort_shift_note}"
-            ),
-            "verified": True,
-        }
-        if is_strong_uc:
-            candidates.append(uc_entry)
-        else:
-            relaxed_candidates.append(uc_entry)
-
-    # 2. Correlated Dataset Columns (numeric + categorical across Classification & Regression)
-    for cand_col in master_df.columns:
-        c_str = str(cand_col).strip()
-        c_low = c_str.lower()
-        if c_low == focal_low or c_str == date_col:
-            continue
-        if c_low in uc_matched_cols or normalize_feature_name(c_str) in uc_matched_cols:
-            continue
-        if c_low in {"_sxi_source_position", "index", "unnamed: 0", "day", "month", "year", "quarter", "weekday", "dayofweek", "week", "hour", "minute"}:
-            continue
-        if re.search(r'(^id$|_id$|uuid|guid|email|phone|url|link|date|time|timestamp|_at$)', c_low) and not re.search(r'(hrs|hours|mins|minutes|lead_time|days|processing)', c_low):
-            continue
-
-        raw_s = master_df[cand_col]
-        if raw_s.dropna().nunique() < 2:
-            continue
-
-        is_cat = False
-        r_val = 0.0
-        rho_val = 0.0
-        p_val = 1.0
-        s_cand = None
-        cat_note = ""
-
-        if pd.api.types.is_numeric_dtype(raw_s) and not pd.api.types.is_bool_dtype(raw_s):
-            s_cand = pd.to_numeric(raw_s, errors="coerce")
-            valid_mask = s_focal.notna() & s_cand.notna()
-            if int(valid_mask.sum()) < 10 or s_focal[valid_mask].nunique() < 2 or s_cand[valid_mask].nunique() < 2:
-                continue
-            try:
-                r_raw, p_raw = stats.pearsonr(s_focal[valid_mask], s_cand[valid_mask])
-                r_val = float(r_raw)
-                p_val = float(p_raw) if not np.isnan(p_raw) else 1.0
-                rho_raw, _ = stats.spearmanr(s_focal[valid_mask], s_cand[valid_mask])
-                rho_val = float(rho_raw) if not np.isnan(rho_raw) else r_val
-            except Exception:
-                continue
-        else:
-            # Categorical / boolean column: encode via ANOVA effect size eta + worst/best cohort
-            nunq = int(raw_s.dropna().nunique())
-            if nunq > 25:
-                continue
-            is_cat = True
-            sub = pd.DataFrame({"cat": raw_s.astype(str), "y": s_focal}).dropna()
-            if len(sub) < 10 or sub["cat"].nunique() < 2 or sub["y"].nunique() < 2:
-                continue
-            groups = [g["y"].values for _, g in sub.groupby("cat") if len(g) >= 2]
-            if len(groups) < 2:
-                continue
-            try:
-                f_stat, p_raw = stats.f_oneway(*groups)
-                grand_mean = float(sub["y"].mean())
-                ss_total = float(((sub["y"] - grand_mean) ** 2).sum())
-                ss_between = float(sum(len(g) * ((float(np.mean(g)) - grand_mean) ** 2) for g in groups))
-                eta = np.sqrt(max(0.0, min(1.0, ss_between / ss_total))) if ss_total > 0 else 0.0
-                p_val = 0.0 if (np.isnan(p_raw) and eta > 0.5) else (float(p_raw) if not np.isnan(p_raw) else 1.0)
-                r_val = float(eta)
-                rho_val = float(eta)
-                grp_means = sub.groupby("cat")["y"].mean().sort_values(ascending=(direction == "increasing"))
-                cat_note = f" Segment divergence spans `{grp_means.index[0]}` ({grp_means.iloc[0]:.2f}) vs `{grp_means.index[-1]}` ({grp_means.iloc[-1]:.2f})."
-                codes, _ = pd.factorize(raw_s.fillna("Missing").astype(str))
-                s_cand = pd.Series(codes, index=raw_s.index, dtype=float)
-            except Exception:
-                continue
-
-        abs_r = abs(r_val)
-        eff_r = max(abs_r, abs(rho_val))
-        if np.isnan(eff_r):
-            continue
-        is_strong_col = (eff_r >= correlation_threshold) and (p_val < 0.10 or eff_r >= 0.15)
-        score = round(min(99.0, max(12.0 if is_strong_col else 4.0, eff_r * 100.0)), 1)
-        cand_disp = _format_feature_title(c_str)
-
-        role_side, lead_time_days, lead_time_badge = _compute_tlcc_role(is_cat, s_cand)
-        if role_side is None:
-            is_up_kw = bool(upstream_kw.search(c_low))
-            is_dn_kw = bool(downstream_kw.search(c_low))
-            if is_dn_kw and not is_up_kw:
-                role_side = "downstream"
-            elif is_up_kw and not is_dn_kw:
-                role_side = "upstream"
-
-        cohort_shift_note = cat_note if is_cat else _compute_cohort_note(s_cand, cand_disp, r_val, p_val)
-        corr_verb = "positively associated with" if r_val > 0 else "inversely correlated with"
-        stat_desc = f"statistically {corr_verb}" if is_strong_col else "empirically evaluated against"
-        col_entry = {
-            "is_use_case": False,
-            "role_hint": role_side,
-            "code": c_str.upper()[:10],
-            "dashboard_code": focal_code,
-            "dashboard_name": f"{cand_disp} ({c_str})",
-            "score": score,
-            "correlation_r": round(r_val, 3),
-            "correlation_p": round(p_val, 4),
-            "correlation_rho": round(rho_val, 3),
-            "is_nonlinear": bool(not is_cat and (abs(rho_val) - abs_r) >= 0.05),
-            "nonlinear_badge": "Non-Linear Relationship" if (not is_cat and (abs(rho_val) - abs_r) >= 0.05) else "",
-            "lead_time_days": lead_time_days,
-            "lead_time_badge": lead_time_badge,
-            "correlation_display": f"r = {r_val:+.2f}" if not is_cat else f"η = {r_val:.2f}",
-            "matched_feature": c_str,
-            "cohort_shift_note": cohort_shift_note,
-            "heading": f"{cand_disp} ↔ {focal_disp}",
-            "detail": (
-                f"Column `{c_str}` is {stat_desc} target `{focal_col}` "
-                f"(strength {score:.1f}%, {'Pearson r=' + f'{r_val:+.2f}' if not is_cat else 'ANOVA η=' + f'{r_val:.2f}'}, p={p_val:.4f})."
-                f"{cohort_shift_note}"
-            ),
-            "verified": True,
-        }
-        if is_strong_col:
-            candidates.append(col_entry)
-        else:
-            relaxed_candidates.append(col_entry)
-
-    # For datasets where linear/monotonic correlation falls below threshold (e.g. uniform or multi-factor non-linear regression),
-    # promote the strongest empirical columns / use cases relative to the target value so upstream & downstream remain populated.
-    if len(candidates) < 2 and relaxed_candidates:
-        relaxed_candidates.sort(key=lambda x: (max(abs(x["correlation_r"]), abs(x.get("correlation_rho", 0.0))) + (0.05 if x.get("is_use_case") else 0.0)), reverse=True)
-        existing_feats = {c["matched_feature"] for c in candidates}
-        for rc in relaxed_candidates:
-            if rc["matched_feature"] not in existing_feats:
-                candidates.append(rc)
-                existing_feats.add(rc["matched_feature"])
-            if len(candidates) >= 6:
-                break
-
-    # Prioritize verified platform use cases alongside highest-correlation columns
-    candidates.sort(key=lambda x: (x["score"] + (3.0 if x.get("is_use_case") else 0.0)), reverse=True)
-    upstream_items: List[Dict[str, Any]] = []
-    downstream_items: List[Dict[str, Any]] = []
-    neutral: List[Dict[str, Any]] = []
-
-    for it in candidates:
-        rh = it.pop("role_hint", None)
-        is_uc = bool(it.pop("is_use_case", False))
-        lbl = it["dashboard_name"] if is_uc else it["matched_feature"]
-        if rh == "upstream":
-            it["heading"] = f"Upstream {'Use Case' if is_uc else 'Driver'}: {lbl} → {focal_col}"
-            upstream_items.append(it)
-        elif rh == "downstream":
-            it["heading"] = f"Downstream {'Use Case' if is_uc else 'Impact'}: {focal_col} → {lbl}"
-            downstream_items.append(it)
-        else:
-            it["_is_uc"] = is_uc
-            it["_lbl"] = lbl
-            neutral.append(it)
-
-    # Distribute neutral correlated columns cleanly so both upstream & downstream reflect genuine correlates
-    for it in neutral:
-        is_uc = bool(it.pop("_is_uc", False))
-        lbl = it.pop("_lbl", it["matched_feature"])
-        if len(upstream_items) <= len(downstream_items):
-            it["heading"] = f"Upstream {'Use Case' if is_uc else 'Correlate'}: {lbl} → {focal_col}"
-            upstream_items.append(it)
-        else:
-            it["heading"] = f"Downstream {'Use Case' if is_uc else 'Co-Moving Impact'}: {focal_col} → {lbl}"
-            downstream_items.append(it)
-
-    # If all correlated items fell on one side while >= 2 significant correlates exist,
-    # promote the secondary item into downstream (or trigger into upstream)
-    if not downstream_items and len(upstream_items) >= 2:
-        moved = upstream_items.pop(-1)
-        moved["heading"] = f"Downstream Co-Moving Metric: {focal_col} → {moved['matched_feature']}"
-        downstream_items.append(moved)
-    elif not upstream_items and len(downstream_items) >= 2:
-        moved = downstream_items.pop(-1)
-        moved["heading"] = f"Upstream Trigger: {moved['matched_feature']} → {focal_col}"
-        upstream_items.append(moved)
-
-    all_sc = upstream_items + downstream_items
-    tot_r = sum(abs(it["correlation_r"]) for it in all_sc) or 0.0
-    exp_v = float(exposure_dollars or 0.0)
-    for it in all_sc:
-        if tot_r > 0 and exp_v > 0:
-            sh = round((abs(it["correlation_r"]) / tot_r) * 100.0, 1)
-            ie = round((abs(it["correlation_r"]) / tot_r) * exp_v, -2)
-            it["financial_share_pct"] = sh
-            it["financial_impact_dollars"] = ie
-            it["financial_impact_formatted"] = f"${ie/1e6:.2f}M USD" if ie >= 1e6 else f"${ie:,.0f} USD"
-            it["financial_badge"] = f"{it['financial_impact_formatted']} ({sh}% Share)"
-        else:
-            it["financial_share_pct"] = None
-            it["financial_impact_dollars"] = None
-            it["financial_impact_formatted"] = None
-            it["financial_badge"] = ""
-
-    return {
-        "upstream_items": upstream_items[:5],
-        "downstream_items": downstream_items[:5],
-        "total_present_solutions": max(len(present_solutions or {}), len(all_sc)),
-        "focal_code": focal_code,
-        "focal_col": focal_col,
-        "analysis_status": "completed" if all_sc else "no_comparison",
-    }
-
-
 def _discover_empirical_causal_propagation(
     code: str,
     master_df: Optional[pd.DataFrame],
@@ -1530,8 +1157,6 @@ def _discover_empirical_causal_propagation(
     cohort_adj: str = "breached",
     baseline_adj: str = "on-target",
     step2_top_driver: Optional[str] = None,
-    step1_target_col: Optional[str] = None,
-    dataset_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     100% Data-Driven & Mathematically Discovered Causal Propagation Engine.
@@ -1597,61 +1222,6 @@ def _discover_empirical_causal_propagation(
             "base__date", "fulfillment__date", "created_at", "timestamp"
         ]
         date_col = next((c for c in cand_date_cols if c in master_df.columns), None)
-
-    # Dynamic hybrid propagation on other platform use cases + arbitrary uploaded columns when focal_code == 'C1'
-    if focal_code == "C1" and master_df is not None and not master_df.empty:
-        c1_tcol = step1_target_col or focal_col
-        c1_dir = "decreasing"
-        c1_task = "regression"
-        try:
-            from portal.agents.step1_audit_engine import _resolve_c1_session_meta
-            c1_meta = _resolve_c1_session_meta(dataset_id=dataset_id, selected_solutions=[{"code": "C1"}])
-            c1_tcol = c1_tcol or c1_meta.get("target_column")
-            c1_dir = c1_meta.get("direction") or c1_dir
-            c1_task = c1_meta.get("task_type") or c1_task
-        except Exception:
-            pass
-        if c1_tcol and c1_tcol not in master_df.columns:
-            norm_tgt = normalize_feature_name(c1_tcol)
-            c1_tcol = next((c for c in master_df.columns if normalize_feature_name(c) == norm_tgt), c1_tcol)
-        if c1_tcol and c1_tcol in master_df.columns:
-            raw_t = master_df[c1_tcol]
-            if not pd.api.types.is_numeric_dtype(raw_t) or c1_task == "classification":
-                if c1_task != "classification":
-                    cleaned_t = raw_t.astype(str).str.replace(r"[$₹€£,\s%]", "", regex=True)
-                    num_try = pd.to_numeric(cleaned_t, errors="coerce")
-                    if num_try.notna().sum() >= 10 and num_try.nunique(dropna=True) > 2:
-                        s_c1 = num_try
-                    else:
-                        from portal.sxi_engine import _to_binary_indicator
-                        s_c1 = _to_binary_indicator(raw_t, opt_direction=c1_dir, col_name=c1_tcol).astype(float)
-                else:
-                    from portal.sxi_engine import _to_binary_indicator
-                    s_c1 = _to_binary_indicator(raw_t, opt_direction=c1_dir, col_name=c1_tcol).astype(float)
-                    if s_c1.dropna().nunique() < 2 and raw_t.dropna().nunique() >= 2:
-                        codes_fb, _ = pd.factorize(raw_t.fillna("Missing").astype(str))
-                        s_c1 = pd.Series((codes_fb > 0).astype(float), index=raw_t.index)
-            else:
-                s_c1 = pd.to_numeric(raw_t, errors="coerce")
-            return _discover_dynamic_column_propagation(
-                focal_code=focal_code,
-                focal_col=c1_tcol,
-                s_focal=s_c1,
-                master_df=master_df,
-                direction=c1_dir,
-                exposure_formatted=exposure_formatted,
-                exposure_dollars=exposure_dollars,
-                correlation_threshold=max(0.04, correlation_threshold),
-                step1_breach_mask=step1_breach_mask,
-                cohort_adj=cohort_adj,
-                baseline_adj=baseline_adj,
-                date_col=date_col,
-                present_solutions=present_solutions,
-                top_supplier=top_supplier,
-                top_dc=top_dc,
-                top_category=top_category,
-                active_corridor=active_corridor,
-            )
 
     # 4. Candidate pool: STRICTLY and ONLY the other solutions present in this dataset
     # Always discover upstream and downstream causal relationships across all other
@@ -1904,30 +1474,21 @@ def _compute_dataset_temporal_stats(
     if master_df is None or master_df.empty:
         return None
     try:
-        dt_cols = [
-            c for c in master_df.columns
-            if any(k in c.lower() for k in ["date", "time", "timestamp", "created", "month", "period"])
-            and not any(sk in c.lower() for sk in ("lead_time", "processing_hrs", "duration", "wait_time"))
-        ]
+        dt_cols = [c for c in master_df.columns if any(k in c.lower() for k in ["date", "time", "timestamp", "created"])]
         if not dt_cols:
             return None
         dt_c = dt_cols[0]
 
         target_metric_col = None
         for mc in meta.get("cols", []):
-            if mc in master_df.columns:
+            if mc in master_df.columns and pd.api.types.is_numeric_dtype(master_df[mc]):
                 target_metric_col = mc
                 break
         if not target_metric_col:
             return None
 
-        if pd.api.types.is_numeric_dtype(master_df[target_metric_col]):
-            target_s_num = pd.to_numeric(master_df[target_metric_col], errors="coerce")
-        else:
-            from portal.sxi_engine import _to_binary_indicator
-            target_s_num = _to_binary_indicator(master_df[target_metric_col], opt_direction=direction, col_name=target_metric_col).astype(float) * 100.0
-        # Group by date interval to get interval average performance
-        grp = pd.DataFrame({"dt": master_df[dt_c], "val": target_s_num}).groupby("dt")["val"].mean().dropna()
+        # Group by date interval to get daily average performance
+        grp = master_df.groupby(dt_c)[target_metric_col].mean().dropna()
         if len(grp) < 2:
             return None
 
@@ -1985,140 +1546,97 @@ def _extract_dynamic_user_telemetry(
     Extracts 100% REAL telemetry, suppliers, facilities, and TreeSHAP drivers
     from the user's uploaded master_df and SXI artifacts.
     """
-    cand_sxi_path = os.path.join(uploads_dir, f"sxi_dashboard_{session_clean}_{code.lower()}.json")
     sxi_json = None
-    if os.path.exists(cand_sxi_path):
-        try:
-            with open(cand_sxi_path, "r", encoding="utf-8") as sf:
-                sxi_json = json.load(sf)
-        except Exception:
-            sxi_json = None
-
+    custom_meta = None
     if code == "C1":
-        custom_meta_cfg = {}
-        meta_p = os.path.join(uploads_dir, f"session_meta_{session_clean}.json")
-        if os.path.exists(meta_p):
+        custom_path = os.path.join(uploads_dir, f"sxi_dashboard_{session_clean}_c1.json")
+        if os.path.isfile(custom_path):
             try:
-                with open(meta_p, "r", encoding="utf-8") as mf:
-                    custom_meta_cfg = (json.load(mf) or {}).get("custom_solution_cfg") or {}
-            except Exception:
-                custom_meta_cfg = {}
-        c1_name = (sxi_json or {}).get("solution_name") or custom_meta_cfg.get("name") or "Custom Dynamic Use Case"
-        c1_tcol = (sxi_json or {}).get("target_col") or custom_meta_cfg.get("target_column") or ""
-        c1_unit = str((sxi_json or {}).get("kpi_unit_clean") or (sxi_json or {}).get("kpi_unit") or custom_meta_cfg.get("kpi_unit") or "").strip()
-        c1_dir = str((sxi_json or {}).get("direction") or custom_meta_cfg.get("direction") or "decreasing").lower()
-        c1_tgt = 10.0
-        try:
-            if sxi_json and sxi_json.get("lvl1_kpi") is not None:
-                c1_tgt = float(str(sxi_json["lvl1_kpi"]).replace("%", "").replace("$", "").strip())
-        except Exception:
-            pass
-        meta = {
-            "name": c1_name,
-            "target": c1_tgt,
-            "unit": c1_unit,
-            "dir": c1_dir,
-            "cols": [c1_tcol] if c1_tcol else [],
-            "target_col": c1_tcol,
-            "task_type": (sxi_json or {}).get("task_type") or custom_meta_cfg.get("task_type") or "regression",
-        }
-    else:
-        meta = _KPI_META.get(code, _KPI_META["E4"])
+                with open(custom_path, "r", encoding="utf-8") as sf:
+                    loaded = json.load(sf)
+                if isinstance(loaded, dict):
+                    sxi_json = loaded
+                    custom_meta = {
+                        "name": loaded.get("kpi_name") or loaded.get("target_display") or "Selected target",
+                        "col": loaded.get("target_col") or "target",
+                        "aliases": [],
+                        "cols": [loaded.get("target_col")] if loaded.get("target_col") else [],
+                        "unit": loaded.get("kpi_unit_clean") or loaded.get("kpi_unit") or "",
+                        "dir": loaded.get("direction") or "decreasing",
+                        "direction": loaded.get("direction") or "decreasing",
+                        "task_type": loaded.get("task_type") or "regression",
+                        "positive_label": loaded.get("positive_label"),
+                        "fallback_threshold": loaded.get("optimized_kpi"),
+                    }
+            except (OSError, ValueError) as exc:
+                logger.warning("Unable to read C1 target metadata for session %s: %s", session_clean, exc)
+    meta = custom_meta or _KPI_META.get(code, _KPI_META["E4"])
     unit_str = meta["unit"]
     direction = meta["dir"]
 
     # 1. Real Entities from master_df
-    if code == "C1":
-        top_supplier = "Primary Segment"
-        top_dc = "Primary Group"
-        active_corridor = "Dataset Scope"
-        top_category = "Target Cohort"
-    else:
-        top_supplier = "Supplier S002"
-        top_dc = "DC_South"
-        active_corridor = "Miami Corridor"
-        top_category = "Dairy"
+    top_supplier = "Supplier S002"
+    top_dc = "DC_South"
+    active_corridor = "Miami Corridor"
+    top_category = "Dairy"
 
     if master_df is not None and not master_df.empty:
-        matched_sup = False
-        for c in ["base__supplier_id", "supplier_id", "vendor_id", "base__vendor_id", "supplier", "vendor", "agent_tier", "tier", "team", "owner", "department"]:
+        for c in ["base__supplier_id", "supplier_id", "vendor_id", "base__vendor_id", "supplier", "vendor"]:
             if c in master_df.columns:
                 vc = master_df[c].dropna().value_counts()
                 if not vc.empty:
                     val_s = str(vc.index[0])
-                    if "supplier" in c or "vendor" in c:
-                        top_supplier = val_s if str(val_s).lower().startswith("supplier") else f"Supplier {val_s}"
-                    else:
-                        top_supplier = f"{_format_feature_title(c)}: {val_s}"
-                    matched_sup = True
+                    top_supplier = val_s if str(val_s).lower().startswith("supplier") else f"Supplier {val_s}"
                     break
 
-        matched_dc = False
-        for c in ["base__dc_id", "dc_id", "warehouse_id", "base__warehouse_id", "base__warehouse_location", "store_id", "facility_id", "branch", "site", "office", "division"]:
+        for c in ["base__dc_id", "dc_id", "warehouse_id", "base__warehouse_id", "base__warehouse_location", "store_id", "facility_id"]:
             if c in master_df.columns:
                 vc = master_df[c].dropna().value_counts()
                 if not vc.empty:
                     val_dc = str(vc.index[0])
-                    if any(p in str(val_dc).lower() for p in ["dc", "warehouse", "facility"]):
-                        top_dc = val_dc
-                    elif any(p in c for p in ("dc", "warehouse", "facility")):
-                        top_dc = f"Distribution Center {val_dc}"
-                    else:
-                        top_dc = f"{_format_feature_title(c)}: {val_dc}"
-                    matched_dc = True
+                    top_dc = val_dc if any(p in str(val_dc).lower() for p in ["dc", "warehouse", "facility"]) else f"Distribution Center {val_dc}"
                     break
 
-        matched_cor = False
-        for c in ["base__city", "city", "country", "region", "shipping_lane", "channel", "market", "territory"]:
+        for c in ["base__city", "city", "country", "region", "shipping_lane", "channel"]:
             if c in master_df.columns:
                 vc = master_df[c].dropna().value_counts()
                 if not vc.empty:
                     val_corr = str(vc.index[0])
                     active_corridor = val_corr if "corridor" in str(val_corr).lower() else f"{val_corr} Corridor"
-                    matched_cor = True
                     break
 
-        matched_cat = False
-        for c in ["base__category", "category", "base__subcategory", "subcategory", "merchandise_category", "segment", "customer_segment", "plan_type", "type", "class"]:
+        for c in ["base__category", "category", "base__subcategory", "subcategory", "merchandise_category", "segment"]:
             if c in master_df.columns:
                 vc = master_df[c].dropna().value_counts()
                 if not vc.empty:
                     top_category = str(vc.index[0])
-                    matched_cat = True
                     break
-
-        # Dynamic fallback for C1 arbitrary categorical columns when none of the preset names match
-        if code == "C1" and (not matched_sup or not matched_cat):
-            c1_target_c = str(meta.get("target_col") or "").lower()
-            dyn_cats = []
-            for c_dyn in master_df.columns:
-                cl = str(c_dyn).lower()
-                if cl == c1_target_c or re.search(r'(^id$|_id$|uuid|guid|email|phone|url|date|time|timestamp)', cl):
-                    continue
-                if not pd.api.types.is_numeric_dtype(master_df[c_dyn]) and not pd.api.types.is_bool_dtype(master_df[c_dyn]):
-                    vc = master_df[c_dyn].dropna().value_counts()
-                    if 2 <= len(vc) <= 25:
-                        dyn_cats.append((c_dyn, str(vc.index[0])))
-            if dyn_cats:
-                if not matched_sup:
-                    top_supplier = f"{_format_feature_title(dyn_cats[0][0])}: {dyn_cats[0][1]}"
-                if not matched_cat and len(dyn_cats) > 1:
-                    top_category = f"{_format_feature_title(dyn_cats[1][0])}: {dyn_cats[1][1]}"
-                elif not matched_cat:
-                    top_category = dyn_cats[0][1]
 
     # 2. Real Observed Metric Series from master_df
     s_valid = None
     if master_df is not None and not master_df.empty:
         try:
             from portal.agents.step1_audit_engine import resolve_dashboard_kpi_column, coerce_kpi_series_to_numeric
-            kpi_col, kpi_meta = resolve_dashboard_kpi_column(master_df, code, explicit_target_col=meta.get("target_col"))
+            kpi_col, kpi_meta = resolve_dashboard_kpi_column(
+                master_df,
+                code,
+                custom_meta.get("col") if custom_meta else None,
+                custom_meta if code == "C1" else None,
+            )
             if kpi_col and kpi_col in master_df.columns:
-                s_cand, _ = coerce_kpi_series_to_numeric(
-                    master_df[kpi_col],
-                    direction=kpi_meta.get("direction", direction),
-                    unit=kpi_meta.get("unit", unit_str),
-                )
+                if code == "C1":
+                    from portal.sxi_engine import encode_dynamic_target
+                    s_cand, _ = encode_dynamic_target(
+                        master_df[kpi_col],
+                        kpi_meta.get("task_type", "regression"),
+                        kpi_meta.get("positive_label"),
+                    )
+                else:
+                    s_cand, _ = coerce_kpi_series_to_numeric(
+                        master_df[kpi_col],
+                        direction=kpi_meta.get("direction", direction),
+                        unit=kpi_meta.get("unit", unit_str),
+                    )
                 s_cand_clean = s_cand.dropna()
                 if not s_cand_clean.empty:
                     s_valid = s_cand_clean
@@ -2136,11 +1654,16 @@ def _extract_dynamic_user_telemetry(
                     except Exception:
                         pass
 
-    # Parse SXI model details if present
+    # Load SXI model file if present
+    cand_sxi_path = os.path.join(uploads_dir, f"sxi_dashboard_{session_clean}_{code.lower()}.json")
+    if not isinstance(sxi_json, dict):
+        sxi_json = None
     model_confidence = 88.5
     sxi_drivers = []
-    if sxi_json:
+    if os.path.exists(cand_sxi_path):
         try:
+            with open(cand_sxi_path, "r", encoding="utf-8") as sf:
+                sxi_json = json.load(sf)
             if sxi_json.get("kpi_unit_clean"):
                 unit_str = str(sxi_json["kpi_unit_clean"]).strip()
             elif sxi_json.get("kpi_unit"):
@@ -2320,9 +1843,6 @@ def _extract_dynamic_user_telemetry(
         "model_confidence": model_confidence,
         "target_tier": target_tier,
         "target_basis": target_basis,
-        "target_col": meta.get("target_col") or (meta.get("cols") or [""])[0],
-        "direction": direction,
-        "sxi_json": sxi_json,
     }
 
 
@@ -2419,7 +1939,7 @@ def get_or_run_react_agent_dashboard(
         data_signature = (len(master_df), len(master_df.columns), str(master_df.columns[0]) if len(master_df.columns) > 0 else "")
     else:
         data_signature = None
-    AGENT_CONSOLE_CACHE_VERSION = "v7-c1-hybrid-step3"
+    AGENT_CONSOLE_CACHE_VERSION = "v7-custom-target-correlation"
     force_refresh = bool(kwargs.get("force_refresh"))
     user_expectation = str(kwargs.get("user_expectation") or "").strip() or None
     deeper_recommendations = bool(kwargs.get("deeper_recommendations"))
@@ -2468,6 +1988,29 @@ def get_or_run_react_agent_dashboard(
     active_corridor = telemetry["active_corridor"]
     top_category = telemetry["top_category"]
     real_drivers = telemetry["sxi_drivers"]
+    custom_sxi_data: Dict[str, Any] = {}
+    custom_target_meta: Dict[str, Any] = {}
+    custom_target_threshold = None
+    if code == "C1":
+        from portal.agents.step1_reporting import _load_sxi_target_for_step1
+        custom_sxi_data = _load_sxi_target_for_step1(uploads_dir, session_clean, code, master_df)
+        if custom_sxi_data:
+            custom_target_meta = {
+                "name": custom_sxi_data.get("kpi_name") or custom_sxi_data.get("target_display") or "Selected target",
+                "col": custom_sxi_data.get("target_col") or "target",
+                "unit": custom_sxi_data.get("kpi_unit_clean") or custom_sxi_data.get("kpi_unit") or "",
+                "direction": custom_sxi_data.get("direction") or "decreasing",
+                "task_type": custom_sxi_data.get("task_type") or "regression",
+                "positive_label": custom_sxi_data.get("positive_label"),
+                "default_target": custom_sxi_data.get("optimized_kpi"),
+            }
+            try:
+                custom_target_threshold = float(
+                    str(custom_sxi_data.get("optimized_kpi") or "").replace("%", "").replace("$", "").replace(",", "").strip()
+                )
+            except (TypeError, ValueError):
+                custom_target_threshold = None
+            custom_target_meta["default_target"] = custom_target_threshold if custom_target_threshold is not None else 10.0
 
     # 3. Cache Miss: Execute Autonomous Gemini ReAct Agent
     logger.info("Triggering Autonomous Gemini ReAct Agent for session %s (Solution %s)...", session_clean, code)
@@ -2506,7 +2049,7 @@ def get_or_run_react_agent_dashboard(
     if master_df is not None and not master_df.empty:
         try:
             from portal.agents.step1_reporting import build_step1_evidence
-            s1_ev = build_step1_evidence(master_df, code, sxi_data=telemetry.get("sxi_json"))
+            s1_ev = build_step1_evidence(master_df, code, sxi_data=custom_sxi_data or None)
             s1_exp = (s1_ev or {}).get("financial") or {}
             if isinstance(s1_exp, dict) and s1_exp:
                 s1_fin_evaluated = True
@@ -2526,7 +2069,7 @@ def get_or_run_react_agent_dashboard(
             money_col = next((c for c in cand_money if c in master_df.columns), None)
             if money_col:
                 from portal.agents.step1_audit_engine import resolve_dashboard_kpi_column, coerce_kpi_series_to_numeric
-                kpi_col, kpi_meta = resolve_dashboard_kpi_column(master_df, code, explicit_target_col=telemetry.get("target_col"))
+                kpi_col, kpi_meta = resolve_dashboard_kpi_column(master_df, code)
                 if kpi_col:
                     direction = kpi_meta.get("direction", "decreasing")
                     kpi_s, is_bin = coerce_kpi_series_to_numeric(master_df[kpi_col], direction, unit=kpi_meta.get("unit", "%"))
@@ -2555,18 +2098,15 @@ def get_or_run_react_agent_dashboard(
         s1_res = run_step1_operational_anomaly_audit(
             df=master_df,
             dashboard_id=code,
-            dashboard_name=telemetry["meta"]["name"] if code == "C1" else None,
             dataset_id=f"master_{session_clean}",
             selected_solutions=[{
                 "code": code,
-                "name": telemetry["meta"].get("name", code),
-                "target_column": telemetry.get("target_col"),
-                "unit": telemetry.get("unit_str"),
-                "direction": telemetry.get("direction"),
-                "task_type": telemetry["meta"].get("task_type"),
-                "default_target": telemetry.get("target_thresh"),
+                "target_column": custom_target_meta.get("col"),
+                "custom_target_meta": custom_target_meta,
             }],
-            explicit_target_col=telemetry.get("target_col"),
+            explicit_target_col=custom_target_meta.get("col") if code == "C1" else None,
+            custom_target_meta=custom_target_meta if code == "C1" else None,
+            sxi_target_override=custom_target_threshold if code == "C1" else None,
             exposure_formatted=exposure_formatted,
         )
     except Exception as e_s1:
@@ -2651,18 +2191,6 @@ def get_or_run_react_agent_dashboard(
 
     # 5. Format Step 2: Evidence-Based Root Cause Operational Decomposition
     step2_drivers = []
-    all_step2_candidates: List[Dict[str, Any]] = []
-    max_driver_cards = max(
-        3,
-        min(
-            12,
-            int(
-                (expectation_meta or {}).get("requested_driver_count")
-                or kwargs.get("max_driver_cards")
-                or 3
-            ),
-        ),
-    )
     try:
         from portal.agents.step2_root_cause_engine import run_step2_root_cause_decomposition
 
@@ -2671,24 +2199,21 @@ def get_or_run_react_agent_dashboard(
             s1_res = run_step1_operational_anomaly_audit(
                 df=master_df,
                 dashboard_id=code,
-                dashboard_name=telemetry["meta"]["name"] if code == "C1" else None,
                 dataset_id=f"session_{session_clean}",
                 selected_solutions=[{
                     "code": code,
-                    "name": telemetry["meta"].get("name", code),
-                    "target_column": telemetry.get("target_col"),
-                    "unit": telemetry.get("unit_str"),
-                    "direction": telemetry.get("direction"),
-                    "task_type": telemetry["meta"].get("task_type"),
-                    "default_target": telemetry.get("target_thresh"),
+                    "target_column": custom_target_meta.get("col"),
+                    "custom_target_meta": custom_target_meta,
                 }],
-                explicit_target_col=telemetry.get("target_col"),
+                explicit_target_col=custom_target_meta.get("col") if code == "C1" else None,
+                custom_target_meta=custom_target_meta if code == "C1" else None,
+                sxi_target_override=custom_target_threshold if code == "C1" else None,
                 exposure_formatted=exposure_formatted,
             )
         try:
             if s1_ev is None:
                 from portal.agents.step1_reporting import build_step1_evidence
-                s1_ev = build_step1_evidence(master_df, code, sxi_data=telemetry.get("sxi_json"))
+                s1_ev = build_step1_evidence(master_df, code, sxi_data=custom_sxi_data or None)
             hotspot_fact = next((f for f in (s1_ev or {}).get("facts", []) if f.get("id") == "hotspot"), None)
             if hotspot_fact and isinstance(s1_res, dict) and isinstance(s1_res.get("evidence_package_for_step2"), dict):
                 s1_res["evidence_package_for_step2"]["step1_hotspot"] = {
@@ -2702,61 +2227,35 @@ def get_or_run_react_agent_dashboard(
             df=master_df,
             dashboard_id=code,
             dataset_id=f"session_{session_clean}",
-            selected_solutions=[{"code": code}],
-            max_drivers=max_driver_cards,
+            selected_solutions=[{
+                "code": code,
+                "target_column": custom_target_meta.get("col"),
+                "custom_target_meta": custom_target_meta,
+            }],
         )
-        all_raw_cards = s2_res.get("all_ui_driver_cards") or s2_res.get("ui_driver_cards", [])
         raw_ui_cards = s2_res.get("ui_driver_cards", [])
         if raw_ui_cards:
             from portal.agents.step2_root_cause_engine import _generate_remediation_pivot
-            ranks = [
-                "PRIMARY DRIVER #1",
-                "SYSTEMIC DRIVER #2",
-                "OPERATIONAL CONTRIBUTOR #3",
-                "CONTRIBUTING DRIVER #4",
-                "CONTRIBUTING DRIVER #5",
-            ]
-            colors = ["#dc2626", "#ea580c", "#d97706", "#7c3aed", "#059669", "#0891b2"]
-            icons = ["⚙️", "🔍", "⚠️", "📊", "🎯", "📈"]
-
-            def _fmt_card(idx_c: int, card: Dict[str, Any]) -> Dict[str, Any]:
+            ranks = ["PRIMARY DRIVER #1", "SYSTEMIC DRIVER #2", "OPERATIONAL CONTRIBUTOR #3"]
+            colors = ["#dc2626", "#ea580c", "#d97706"]
+            icons = ["⚙️", "🔍", "⚠️"]
+            valid_cards = [c for c in raw_ui_cards if c.get("share", 0.0) > 0.0 and "insufficient" not in c.get("name", "").lower() and "requires operational" not in c.get("name", "").lower()]
+            for idx_c, card in enumerate(valid_cards[:3]):
                 c_name = card.get("name", "Root Cause")
                 c_share = card.get("share", 30.0)
                 c_finding = card.get("finding", "")
-                c_finding = re.sub(
-                    r"TreeSHAP\s*(?:attribution|feature attribution)?\s*(?:isolates|identifies)?",
-                    "Operational diagnostic analysis isolates",
-                    c_finding,
-                    flags=re.IGNORECASE,
-                ).strip()
+                c_finding = re.sub(r"TreeSHAP\s*(?:attribution|feature attribution)?\s*(?:isolates|identifies)?", "Operational diagnostic analysis isolates", c_finding, flags=re.IGNORECASE).strip()
                 c_remed = card.get("remediation_pivot") or _generate_remediation_pivot(c_name, "", code)
-                return {
-                    "rank": ranks[idx_c] if idx_c < len(ranks) else (card.get("rank") or f"CONTRIBUTING DRIVER #{idx_c + 1}"),
+
+                step2_drivers.append({
+                    "rank": ranks[idx_c] if idx_c < len(ranks) else card.get("rank"),
                     "name": c_name,
                     "impact_badge": f"{c_share:.1f}% Impact",
-                    "impact_color": colors[idx_c % len(colors)],
+                    "impact_color": colors[idx_c] if idx_c < len(colors) else "#2563eb",
                     "finding": c_finding,
                     "remediation_pivot": c_remed,
-                    "icon": icons[idx_c % len(icons)],
-                }
-
-            valid_cards = [
-                c for c in raw_ui_cards
-                if c.get("share", 0.0) > 0.0
-                and "insufficient" not in c.get("name", "").lower()
-                and "requires operational" not in c.get("name", "").lower()
-            ]
-            for idx_c, card in enumerate(valid_cards[:max_driver_cards]):
-                step2_drivers.append(_fmt_card(idx_c, card))
-
-            valid_all = [
-                c for c in all_raw_cards
-                if c.get("share", 0.0) > 0.0
-                and "insufficient" not in c.get("name", "").lower()
-                and "requires operational" not in c.get("name", "").lower()
-            ]
-            for idx_c, card in enumerate(valid_all):
-                all_step2_candidates.append(_fmt_card(idx_c, card))
+                    "icon": icons[idx_c] if idx_c < len(icons) else "⚙️",
+                })
     except Exception as e_s2:
         logger.warning("Error running Step 2 decomposition in bridge: %s", e_s2)
 
@@ -2792,12 +2291,10 @@ def get_or_run_react_agent_dashboard(
         cohort_adj="breached" if _has_sla else "underperforming",
         baseline_adj="on-target" if _has_sla else "baseline",
         step2_top_driver=step2_drivers[0]["name"] if step2_drivers else None,
-        step1_target_col=telemetry.get("target_col"),
-        dataset_id=f"session_{session_clean}",
     )
     up_cnt = len(deep_causal_data["upstream_items"])
     down_cnt = len(deep_causal_data["downstream_items"])
-    focal_name = telemetry.get("meta", {}).get("name") if code == "C1" else ALL_SOLUTION_DEFINITIONS.get(code, {}).get("name", code)
+    focal_name = ALL_SOLUTION_DEFINITIONS.get(code, {}).get("name", code)
 
     if deep_causal_data.get("analysis_status") == "selected_kpi_unavailable":
         step3_sub = f"A KPI measure for one or more selected dashboards is unavailable, so relationships with {focal_name} cannot be tested."
@@ -2851,7 +2348,7 @@ def get_or_run_react_agent_dashboard(
     _d1_name = step2_drivers[0]["name"] if len(step2_drivers) > 0 else focal_name
     _d2_name = step2_drivers[1]["name"] if len(step2_drivers) > 1 else top_category
     _d3_name = step2_drivers[2]["name"] if len(step2_drivers) > 2 else top_dc
-    _is_non_logistics = code.startswith("G") or code in {"S2", "S3", "S4", "S5", "F1", "F2", "F3", "C1"}
+    _is_non_logistics = code.startswith("G") or code in {"S2", "S3", "S4", "S5", "F1", "F2", "F3"}
 
     if _is_non_logistics:
         step4_scenarios = [
@@ -3091,7 +2588,7 @@ def get_or_run_react_agent_dashboard(
                     if isinstance(it, dict) and it.get("heading") and it.get("detail") and len(str(it["detail"])) > 30:
                         fallback_item = deep_causal_data["upstream_items"][idx_u]
                         d_name = re.sub(r"\s*\bdashboard\b", "", str(it.get("dashboard_name") or fallback_item.get("dashboard_name", "")), flags=re.IGNORECASE).strip()
-                        d_code = fallback_item.get("dashboard_code") or it.get("dashboard_code", "")
+                        d_code = it.get("dashboard_code") or fallback_item.get("dashboard_code", "")
                         head = str(it.get("heading", "")).strip()
                         # Clean heading from any accidental dashboard name duplication
                         head = re.sub(r"\s*—\s*.*Dashboard.*$", "", head, flags=re.IGNORECASE).strip()
@@ -3144,7 +2641,7 @@ def get_or_run_react_agent_dashboard(
                     if isinstance(it, dict) and it.get("heading") and it.get("detail") and len(str(it["detail"])) > 30:
                         fallback_item = deep_causal_data["downstream_items"][idx_d]
                         d_name = re.sub(r"\s*\bdashboard\b", "", str(it.get("dashboard_name") or fallback_item.get("dashboard_name", "")), flags=re.IGNORECASE).strip()
-                        d_code = fallback_item.get("dashboard_code") or it.get("dashboard_code", "")
+                        d_code = it.get("dashboard_code") or fallback_item.get("dashboard_code", "")
                         head = str(it.get("heading", "")).strip()
                         # Clean heading from any accidental dashboard name duplication
                         head = re.sub(r"\s*—\s*.*Dashboard.*$", "", head, flags=re.IGNORECASE).strip()
@@ -3201,7 +2698,6 @@ def get_or_run_react_agent_dashboard(
             "step_4_synthesizer": "completed",
         },
         "agentic_interpret_drivers": step2_drivers,
-        "all_step2_driver_candidates": all_step2_candidates or step2_drivers,
         "agentic_propagation_info": step3_propagation,
         "agentic_remediation_scenarios": step4_scenarios,
         "exposure_dollars": exposure_dollars,
