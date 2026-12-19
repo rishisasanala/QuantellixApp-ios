@@ -839,11 +839,34 @@ def main(page: ft.Page):
     # iOS: screenshot automation for the CI build only. The workflow launches the
     # app with SRIYA_UI_SCENE set; the scene taps through the same handlers a user would.
     async def show_scene(scene):
+        # The CI build reads this log from the app's container, so a failed analysis
+        # shows up in the build output with its traceback.
+        log_path = Path.home() / "Library" / "Caches" / "sriya-scene.log"
+        handler = None
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            handler = logging.FileHandler(log_path, mode="w", encoding="utf-8")
+            logging.getLogger().addHandler(handler)
+        except OSError:
+            pass
         await asyncio.sleep(1)
         select_mode(SimpleNamespace(control=SimpleNamespace(data="Other" if scene == "other" else "Sell 2 Ship")))
         if scene in {"other", "results"}:
             await load_sample(None)  # Sell 2 Ship starts the analysis by itself, as on Android
         page.update()
+        if scene == "results":
+            if report is not None:
+                logging.getLogger().warning("RESULT: ok")
+            else:
+                logging.getLogger().error("RESULT: failed: %s", status.value)
+                # show the error in the screenshot instead of the form
+                await asyncio.sleep(0.5)
+                try:
+                    await timeline.scroll_to(offset=-1, duration=300)
+                except Exception:
+                    pass
+        if handler is not None:
+            handler.flush()
 
     scene = os.environ.get("SRIYA_UI_SCENE", "")
     if scene in {"form", "other", "results"}:

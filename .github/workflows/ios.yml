@@ -95,12 +95,32 @@ jobs:
           xcrun simctl install "$DEVICE" "${{ steps.package.outputs.app }}"
           mkdir -p screenshots
           # scene:seconds to wait. The app opens each scene through its normal handlers.
-          for entry in home:25 form:35 other:45 results:180; do
+          for entry in home:25 form:35 other:45 results:30; do
             SCENE="${entry%%:*}"; WAIT="${entry##*:}"
             xcrun simctl terminate "$DEVICE" "$BUNDLE_ID" 2>/dev/null || true
             SIMCTL_CHILD_SRIYA_UI_SCENE="$SCENE" xcrun simctl launch "$DEVICE" "$BUNDLE_ID"
             sleep "$WAIT"
+            if [ "$SCENE" = results ]; then
+              # The app writes the outcome of the analysis (and any traceback) here.
+              # Wait for it (the first launch also builds matplotlib's font cache).
+              DATA="$(xcrun simctl get_app_container "$DEVICE" "$BUNDLE_ID" data 2>/dev/null || true)"
+              for _ in $(seq 36); do
+                grep -q "RESULT:" "$DATA/Library/Caches/sriya-scene.log" 2>/dev/null && break
+                sleep 10
+              done
+              sleep 3
+            fi
             xcrun simctl io "$DEVICE" screenshot "screenshots/$SCENE.png"
+            if [ "$SCENE" = results ]; then
+              if [ -f "$DATA/Library/Caches/sriya-scene.log" ]; then
+                cp "$DATA/Library/Caches/sriya-scene.log" screenshots/results-log.txt
+                echo "----- results scene log -----"; cat screenshots/results-log.txt
+                grep -q "RESULT: ok" screenshots/results-log.txt \
+                  || echo "::error::The analysis did not finish on the simulator. See results-log.txt in the screenshots artifact."
+              else
+                echo "::warning::The app wrote no scene log."
+              fi
+            fi
             # Fail the job if the app has crashed.
             xcrun simctl spawn "$DEVICE" launchctl list | grep -q "$BUNDLE_ID" \
               || { echo "::error::The app is not running after opening the $SCENE scene."; exit 1; }
