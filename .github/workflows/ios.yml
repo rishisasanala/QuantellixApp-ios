@@ -85,19 +85,26 @@ jobs:
           import json, sys
           devices = [d for runtime, items in json.load(sys.stdin)['devices'].items()
                      if 'iOS' in runtime for d in items if d['name'].startswith('iPhone')]
-          print(devices[-1]['udid'])")"
+          pro = [d for d in devices if d['name'].endswith(' Pro')]
+          print((pro or devices)[-1]['udid'])")"
           xcrun simctl boot "$DEVICE"
           xcrun simctl bootstatus "$DEVICE" -b
+          # Clean status bar (9:41, full battery), as in App Store screenshots.
+          xcrun simctl status_bar "$DEVICE" override --time 9:41 --batteryState charged \
+            --batteryLevel 100 --wifiBars 3 --cellularMode active --cellularBars 4 || true
           xcrun simctl install "$DEVICE" "${{ steps.package.outputs.app }}"
-          xcrun simctl launch "$DEVICE" "$BUNDLE_ID"
           mkdir -p screenshots
-          sleep 20
-          xcrun simctl io "$DEVICE" screenshot screenshots/after-20s.png
-          sleep 40
-          xcrun simctl io "$DEVICE" screenshot screenshots/after-60s.png
-          # Fail the job if the app has crashed by now.
-          xcrun simctl spawn "$DEVICE" launchctl list | grep -q "$BUNDLE_ID" \
-            || { echo "The app is not running after launch."; exit 1; }
+          # scene:seconds to wait. The app opens each scene through its normal handlers.
+          for entry in home:25 form:35 other:45 results:180; do
+            SCENE="${entry%%:*}"; WAIT="${entry##*:}"
+            xcrun simctl terminate "$DEVICE" "$BUNDLE_ID" 2>/dev/null || true
+            SIMCTL_CHILD_SRIYA_UI_SCENE="$SCENE" xcrun simctl launch "$DEVICE" "$BUNDLE_ID"
+            sleep "$WAIT"
+            xcrun simctl io "$DEVICE" screenshot "screenshots/$SCENE.png"
+            # Fail the job if the app has crashed.
+            xcrun simctl spawn "$DEVICE" launchctl list | grep -q "$BUNDLE_ID" \
+              || { echo "::error::The app is not running after opening the $SCENE scene."; exit 1; }
+          done
 
       - name: Upload the simulator app
         uses: actions/upload-artifact@v4

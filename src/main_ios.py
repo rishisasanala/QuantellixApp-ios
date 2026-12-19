@@ -9,6 +9,9 @@ marked with "iOS:" comments:
   * Provider key: can be entered in the app and stored in the iOS Caches
     folder, which iOS excludes from backups (Android reads no_backup).
   * iPad share sheet anchor (iPadOS needs a source position).
+  * Its own visual design ("Aurora", presentation_ios.py), following Apple's
+    Human Interface Guidelines. Only the look differs; the workflow handlers
+    below are the same as on Android.
 Build with:  flet build ipa --module-name main_ios   (see IOS.md)
 """
 import asyncio
@@ -17,6 +20,7 @@ import logging
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
 import flet as ft
 
@@ -24,7 +28,10 @@ from analysis import MAX_BYTES, TABS, UPLOAD_LIMIT_MESSAGE, match_target, read_d
 from exporting import dashboard_pdf
 from sample_data import delivery_sample
 from narration import direct_agent
-from presentation import BACKGROUND, INK, TEAL, heading, panel, result_view, supporting, workflow_card
+from presentation_ios import (
+    ACCENT, ACCENT_SOFT, BG, CARD, FILL, GRADIENT, GREEN, INK, SECONDARY, SEPARATOR, SHADOW,
+    card, footnote, headline, icon_tile, pill, result_view, section_header, text,
+)
 
 CATALOGUE = json.loads((Path(__file__).parent / "assets" / "catalogue.json").read_text())
 logger = logging.getLogger(__name__)
@@ -33,8 +40,8 @@ logger = logging.getLogger(__name__)
 def main(page: ft.Page):
     page.title = "SriyaAi"
     page.padding = 0
-    page.theme = ft.Theme(color_scheme_seed="#2457CA", use_material3=True)
-    page.bgcolor = "#F3F6FB"
+    page.theme = ft.Theme(color_scheme_seed=ACCENT, use_material3=True)
+    page.bgcolor = BG
     # iOS: render buttons, switches and dialogs as native Cupertino controls.
     page.adaptive = True
     picker = ft.FilePicker()
@@ -54,9 +61,10 @@ def main(page: ft.Page):
     mode = None
     frame = None
 
-    title = ft.Text("Choose a use case", size=32, color=INK, weight=ft.FontWeight.BOLD)
-    subtitle = supporting("Choose a workflow to analyze a dataset on this device.")
-    status = ft.Text(color=TEAL, selectable=True)
+    # iOS: Large Title and secondary subtitle, as in Apple's own apps.
+    title = ft.Text("Choose a use case", size=34, color=INK, weight=ft.FontWeight.BOLD)
+    subtitle = footnote("Choose a workflow to analyze a dataset on this device.", size=15)
+    status = ft.Text(color=SECONDARY, size=13, selectable=True)
     output = ft.Column()
     messages = ft.Column(spacing=8)
     target_step = None
@@ -65,18 +73,42 @@ def main(page: ft.Page):
     active_tab = None
 
     def chat_message(text, user=False):
+        # iOS: iMessage-style bubbles. Yours on the right in the accent color,
+        # the assistant's on the left in white next to its avatar.
         bubble = ft.Container(
-            content=ft.Text(text, selectable=True, color=INK, size=14),
-            bgcolor="#E0EBFF" if user else "#FFFFFF", padding=12, border_radius=16,
-            border=ft.Border.all(1, "#DCE6F8"), expand=True,
+            content=ft.Text(text, selectable=True, color="#FFFFFF" if user else INK, size=15),
+            gradient=GRADIENT if user else None, bgcolor=None if user else CARD,
+            padding=ft.Padding.symmetric(horizontal=14, vertical=10),
+            border_radius=ft.BorderRadius.only(
+                top_left=20, top_right=20,
+                bottom_left=20 if user else 6, bottom_right=6 if user else 20,
+            ),
+            shadow=None if user else SHADOW,
         )
-        messages.controls.append(ft.Row(
-            [ft.Container(width=36), bubble] if user else [
-                ft.Icon(ft.Icons.AUTO_AWESOME, size=18, color="#2457CA"), bubble,
-                ft.Container(width=12),
-            ],
-            vertical_alignment=ft.CrossAxisAlignment.START,
-        ))
+        if user:
+            messages.controls.append(ft.Container(
+                padding=ft.Padding.only(left=56),
+                content=ft.Column([bubble], horizontal_alignment=ft.CrossAxisAlignment.END),
+            ))
+            return
+        avatar = ft.Container(
+            width=28, height=28, border_radius=14, gradient=GRADIENT, alignment=ft.Alignment.CENTER,
+            content=ft.Icon(ft.Icons.AUTO_AWESOME, size=15, color="#FFFFFF"),
+        )
+        messages.controls.append(ft.Row([
+            avatar,
+            ft.Column([bubble], horizontal_alignment=ft.CrossAxisAlignment.START, expand=True),
+            ft.Container(width=32),
+        ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.END))
+
+    def choice_chip(caption, data, on_click):
+        # iOS: suggestion chips for target columns and Increase/Decrease.
+        return ft.Container(
+            data=data, on_click=on_click, ink=True, border_radius=999, bgcolor=CARD,
+            border=ft.Border.all(1, "#D4D3F7"),
+            padding=ft.Padding.symmetric(horizontal=14, vertical=9),
+            content=text(caption, size=14, color=ACCENT, weight=ft.FontWeight.W_500),
+        )
 
 
     def clear_report():
@@ -102,8 +134,8 @@ def main(page: ft.Page):
             name = item["target_col"]
             task = item.get("task_type")
             caption = f"{name} · {task.title()}" if task else name
-            buttons.append(ft.OutlinedButton(caption, data=name, on_click=choose_target))
-        target_actions.controls = [ft.Row(buttons, wrap=True)]
+            buttons.append(choice_chip(caption, name, choose_target))
+        target_actions.controls = [ft.Row(buttons, wrap=True, spacing=8, run_spacing=8)]
         target_actions.visible = True
         run.disabled = True
 
@@ -121,9 +153,9 @@ def main(page: ft.Page):
         composer.hint_text = "Type Increase or Decrease"
         chat_message(f"Set the optimization objective for {name}. Should the analysis find ways to increase or decrease it?")
         target_actions.controls = [ft.Row([
-            ft.OutlinedButton(goal, data=goal, on_click=choose_direction)
+            choice_chip(goal, goal, choose_direction)
             for goal in ("Increase", "Decrease")
-        ], wrap=True)]
+        ], wrap=True, spacing=8)]
 
     async def choose_direction(event):
         await set_direction(event.control.data)
@@ -137,11 +169,22 @@ def main(page: ft.Page):
         chat_message(f"{goal} {target.value}", user=True)
         await analyze(None)
 
-    progress = ft.ProgressBar(visible=False)
+    # iOS: "working" card with the system activity indicator.
+    progress = ft.Container(
+        visible=False, bgcolor=CARD, border_radius=18, shadow=SHADOW,
+        padding=ft.Padding.symmetric(horizontal=16, vertical=14),
+        content=ft.Row([
+            ft.CupertinoActivityIndicator(radius=11, color=ACCENT),
+            ft.Column([
+                text("Working on it", size=15, weight=ft.FontWeight.W_600),
+                footnote("Analysis runs on this device. Large files take a little longer."),
+            ], spacing=2, expand=True),
+        ], spacing=14),
+    )
     form = ft.Column(visible=False, spacing=14)
-    target = ft.Dropdown(label="Target column", visible=False)
+    target = ft.Dropdown(label="Target column", visible=False, filled=True, fill_color=FILL, border_radius=12, border_width=0)
     direction = ft.Dropdown(
-        label="Goal for the target", value="Decrease", visible=False,
+        label="Goal for the target", value="Decrease", visible=False, filled=True, fill_color=FILL, border_radius=12, border_width=0,
         options=[ft.DropdownOption(name) for name in ("Decrease", "Increase")],
     )
     stages = list(dict.fromkeys(item["category_label"] for item in CATALOGUE))
@@ -234,7 +277,7 @@ def main(page: ft.Page):
             content=ft.Column([
                 ft.Text("Agentic narration and follow-up questions use your provider key. "
                         "The key stays on this iPhone and is excluded from backups.",
-                        size=13, color="#526581"),
+                        size=13, color=SECONDARY),
                 key_field, key_message,
             ], tight=True, spacing=10),
             actions=[
@@ -246,22 +289,24 @@ def main(page: ft.Page):
 
     connection_badge = ft.Container(
         visible=False,  # iOS: shown after load_connection, unless the key is preloaded
-        border_radius=999, padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+        border_radius=999, padding=ft.Padding.symmetric(horizontal=12, vertical=7),
         on_click=open_connection, ink=True,
     )
 
     def refresh_connection_badge():
         connected = bool(provider_key)
         connection_badge.visible = loaded and not preloaded
-        connection_badge.bgcolor = "#1F7A5C" if connected else "#2E4470"
+        tint = GREEN if connected else ACCENT
+        connection_badge.bgcolor = "#E4F7E9" if connected else ACCENT_SOFT
         connection_badge.content = ft.Row([
-            ft.Icon(ft.Icons.BOLT if connected else ft.Icons.KEY_OUTLINED, size=14, color="#FFFFFF"),
-            ft.Text("Agent on" if connected else "Connect", size=12, color="#FFFFFF",
+            ft.Icon(ft.Icons.BOLT_ROUNDED if connected else ft.Icons.KEY_ROUNDED, size=14, color=tint),
+            ft.Text("Agent on" if connected else "Connect", size=13, color=tint,
                     weight=ft.FontWeight.W_600),
         ], spacing=4, tight=True)
 
-    stage = ft.Dropdown(label="Stage", options=[ft.DropdownOption(name) for name in stages])
-    solution = ft.Dropdown(label="Solution")
+    stage = ft.Dropdown(label="Stage", options=[ft.DropdownOption(name) for name in stages],
+                        expand=True, filled=True, fill_color=FILL, border_radius=12, border_width=0)
+    solution = ft.Dropdown(label="Solution", expand=True, filled=True, fill_color=FILL, border_radius=12, border_width=0)
 
     def set_stage(_=None):
         solution.options = [
@@ -315,6 +360,7 @@ def main(page: ft.Page):
         choices.visible, form.visible, chat_bar.visible = False, True, True
         chat_message("Add a dataset to begin. You can also explore the workflow using the sample data.")
         stage.visible = solution.visible = is_sell
+        solution_section.visible = is_sell  # iOS: section header and card
         stage.value = stages[0] if is_sell else None
         target.visible = direction.visible = False
         run.disabled = True
@@ -394,11 +440,11 @@ def main(page: ft.Page):
             csv_button.visible = selected_tab != "Agentic" and csv_path.is_file()
             body.controls[:] = [result_view(selected_tab, results[selected_tab])]
             for position, button in enumerate(tab_buttons):
-                button.selected = position == index
+                style_tab(button, position == index)
             page.update()
 
-        exports = ft.Row(wrap=True)
-        export_status = supporting("")
+        exports = ft.Row(wrap=True, spacing=8, run_spacing=8)
+        export_status = footnote("")
 
         async def save_export(filename, make_payload, *, share_pdf=False):
             for button in exports.controls:
@@ -443,17 +489,34 @@ def main(page: ft.Page):
         async def export_csv(_):
             await save_export("sriya-sxi.csv", csv_path.read_bytes)
 
-        csv_button = ft.OutlinedButton("Export SXI CSV", on_click=export_csv)
-        exports.controls = [csv_button, ft.OutlinedButton("Export as PDF", on_click=export_pdf)]
+        csv_button = ios_button("SXI CSV", icon=ft.Icons.DOWNLOAD_ROUNDED, on_click=export_csv, light=True)
+        exports.controls = [ios_button("Share PDF", icon=ft.Icons.IOS_SHARE, on_click=export_pdf), csv_button]
 
-        tab_buttons = [
-            ft.Chip(label=ft.Text(name), selected=index == 0,
-                    on_select=lambda _, index=index: select_tab(index))
-            for index, name in enumerate(TABS)
-        ]
+        # iOS: horizontally scrolling segmented tabs, like the Apple Health app.
+        def style_tab(button, selected):
+            button.gradient = GRADIENT if selected else None
+            button.bgcolor = None if selected else CARD
+            button.shadow = SHADOW if selected else None
+            button.content.color = "#FFFFFF" if selected else INK
+
+        tab_buttons = []
+        for index, name in enumerate(TABS):
+            button = ft.Container(
+                content=text(name, size=14, weight=ft.FontWeight.W_600), border_radius=999,
+                padding=ft.Padding.symmetric(horizontal=16, vertical=9), ink=True,
+                on_click=lambda _, index=index: select_tab(index),
+            )
+            style_tab(button, index == 0)
+            tab_buttons.append(button)
         output.controls[:] = [
-            heading("Analysis results", 24),
-            ft.Row(tab_buttons, wrap=True),
+            ft.Row([
+                ft.Column([
+                    footnote("RESULTS", size=12),
+                    text("Your insights", size=28, weight=ft.FontWeight.BOLD),
+                ], spacing=0, expand=True),
+                pill("Complete", ft.Icons.CHECK_CIRCLE_ROUNDED, color=GREEN, bgcolor="#E4F7E9"),
+            ], vertical_alignment=ft.CrossAxisAlignment.END),
+            ft.Row(tab_buttons, scroll=ft.ScrollMode.HIDDEN, spacing=8),
             exports,
             export_status,
             body,
@@ -568,103 +631,171 @@ def main(page: ft.Page):
                 chat_message("Ask for EDA, Score, Correlate, Decision Tree, Predictions, Improve, or Agentic.")
         page.update()
 
-    choices = ft.ResponsiveRow(
-        [
-            workflow_card(
-                "Sell 2 Ship", "Use a catalogue solution for supply chain and operations.",
-                ft.Icons.LOCAL_SHIPPING_OUTLINED, "#DFF2EB", select_mode,
-            ),
-            workflow_card(
-                "Other/s", "Select an outcome from your own data for local analysis.",
-                ft.Icons.INSIGHTS_OUTLINED, "#E5EFEE", select_mode,
-            ),
-        ],
-        spacing=12, run_spacing=12,
-    )
-
-    # iOS: with adaptive controls, a plain Button renders as borderless text.
-    # Use filled iOS buttons for the main actions so they read as tappable.
-    def ios_button(text, icon=None, on_click=None, data=None, disabled=False, light=False):
+    # iOS: filled buttons for the main actions.
+    def ios_button(text_value, icon=None, on_click=None, data=None, disabled=False, light=False):
         return ft.CupertinoFilledButton(
-            text, icon=icon, on_click=on_click, data=data, disabled=disabled,
-            bgcolor="#FFFFFF" if light else "#2457CA",
-            color="#2457CA" if light else "#FFFFFF",
-            icon_color="#2457CA" if light else "#FFFFFF",
-            disabled_bgcolor="#C9D6EE", border_radius=14,
-            padding=ft.Padding.symmetric(horizontal=20, vertical=12),
+            text_value, icon=icon, on_click=on_click, data=data, disabled=disabled,
+            bgcolor=ACCENT_SOFT if light else ACCENT,
+            color=ACCENT if light else "#FFFFFF",
+            icon_color=ACCENT if light else "#FFFFFF",
+            disabled_bgcolor="#D9D8F2", border_radius=14,
+            padding=ft.Padding.symmetric(horizontal=18, vertical=12),
         )
 
-    for card in choices.controls:
-        name = card.content.controls[-1].content
-        card.content.controls[-1] = ios_button(name, icon=ft.Icons.ARROW_FORWARD_ROUNDED,
-                                               on_click=select_mode, data=name)
-    back = ft.TextButton("Previous", icon=ft.Icons.ARROW_BACK, on_click=previous)
-    choose = ios_button("Choose CSV or XLSX", icon=ft.Icons.FOLDER_OPEN, on_click=pick_file, light=True)
-    sample = ft.TextButton("Use sample dataset", on_click=load_sample)
+    # iOS home: a hero card, then the workflows as an inset grouped list
+    # (the pattern of iOS Settings) instead of large cards.
+    def workflow_row(name, description, icon, color):
+        return ft.Container(
+            data=name, on_click=select_mode, ink=True,
+            padding=ft.Padding.symmetric(horizontal=16, vertical=14),
+            content=ft.Row([
+                icon_tile(icon, color, 40),
+                ft.Column([text(name, size=17, weight=ft.FontWeight.W_600), footnote(description)],
+                          spacing=2, expand=True),
+                ft.Icon(ft.Icons.CHEVRON_RIGHT_ROUNDED, color="#C7C7CC"),
+            ], spacing=14),
+        )
+
+    def stat(value, caption):
+        return ft.Column([
+            ft.Text(value, size=20, color="#FFFFFF", weight=ft.FontWeight.BOLD),
+            ft.Text(caption, size=12, color="#E6E4FF"),
+        ], spacing=0, expand=True)
+
+    hero = ft.Container(
+        gradient=GRADIENT, border_radius=24, padding=20, shadow=SHADOW,
+        content=ft.Column([
+            ft.Container(
+                padding=ft.Padding.symmetric(horizontal=10, vertical=5), border_radius=999,
+                bgcolor="#33FFFFFF",
+                content=ft.Row([
+                    ft.Icon(ft.Icons.AUTO_AWESOME, size=13, color="#FFFFFF"),
+                    ft.Text("Decision intelligence", size=12, color="#FFFFFF", weight=ft.FontWeight.W_600),
+                ], spacing=5, tight=True),
+            ),
+            ft.Text("Turn any dataset into clear next steps.", size=22, color="#FFFFFF",
+                    weight=ft.FontWeight.BOLD),
+            ft.Text("Find the drivers behind your KPIs, predict outcomes and get recommended actions.",
+                    size=14, color="#E6E4FF"),
+            ft.Container(height=1, bgcolor="#33FFFFFF", margin=ft.Margin.symmetric(vertical=4)),
+            ft.Row([
+                stat(str(len(CATALOGUE)), "Solutions"),
+                stat(str(len(TABS)), "Insight views"),
+                stat("On-device", "Analysis"),
+            ], spacing=12),
+        ], spacing=10),
+    )
+    choices = ft.Column([
+        hero,
+        section_header("Workflows"),
+        card(ft.Column([
+            workflow_row("Sell 2 Ship", "Use a catalogue solution for supply chain and operations.",
+                         ft.Icons.LOCAL_SHIPPING_ROUNDED, "#FF9500"),
+            ft.Container(height=1, bgcolor=SEPARATOR, margin=ft.Margin.only(left=70)),
+            workflow_row("Other/s", "Select an outcome from your own data for local analysis.",
+                         ft.Icons.INSIGHTS_ROUNDED, ACCENT),
+        ], spacing=0), padding=0),
+        footnote("Your files are analyzed on this iPhone.", size=12),
+    ], spacing=8)
+
+    back = ft.TextButton("Back", icon=ft.Icons.CHEVRON_LEFT_ROUNDED, on_click=previous)
+    choose = ios_button("Choose CSV or XLSX", icon=ft.Icons.UPLOAD_FILE_ROUNDED, on_click=pick_file)
+    sample = ft.TextButton("Try sample data", icon=ft.Icons.SCIENCE_OUTLINED, on_click=load_sample)
     run = ios_button("Run analysis", icon=ft.Icons.PLAY_ARROW_ROUNDED, on_click=analyze, disabled=True)
-    file_title = heading("Upload a dataset", 19)
-    file_caption = supporting("CSV or Excel · Up to 50 MB")
-    file_icon = ft.Icon(ft.Icons.CLOUD_UPLOAD_OUTLINED, size=27, color="#2457CA")
+    run.expand = True
+    file_title = text("Upload a dataset", size=17, weight=ft.FontWeight.W_600)
+    file_caption = footnote("CSV or Excel · Up to 50 MB")
+    file_icon = ft.Icon(ft.Icons.UPLOAD_FILE_ROUNDED, size=24, color=ACCENT)
 
     def show_dataset(name=None, rows=None):
         file_title.value = name or "Upload a dataset"
         file_caption.value = f"{rows:,} rows · Ready for analysis" if name else "CSV or Excel · Up to 50 MB"
-        file_icon.icon = ft.Icons.TASK_ALT if name else ft.Icons.CLOUD_UPLOAD_OUTLINED
-        file_icon.color = TEAL if name else "#2457CA"
+        file_icon.icon = ft.Icons.CHECK_CIRCLE_ROUNDED if name else ft.Icons.UPLOAD_FILE_ROUNDED
+        file_icon.color = GREEN if name else ACCENT
         choose.content = "Replace dataset" if name else "Choose CSV or XLSX"
 
-    upload_card = ft.Container(
-        bgcolor="#EAF2FF", border=ft.Border.all(1, "#C1D5F6"), border_radius=24, padding=18,
-        content=ft.Column([
+    solution_section = ft.Column([
+        section_header("Solution"),
+        card(ft.Column([ft.Row([stage]), ft.Row([solution])], spacing=10)),
+    ], spacing=6)
+    dataset_section = ft.Column([
+        section_header("Dataset"),
+        card(ft.Column([
             ft.Row([
-                ft.Container(content=file_icon, bgcolor="#FFFFFF", border_radius=12, padding=11),
-                ft.Column([file_title, file_caption], spacing=4, expand=True),
-            ], spacing=12),
-            ft.Row([choose, sample], wrap=True, spacing=5),
-        ], spacing=12),
-    )
+                ft.Container(content=file_icon, width=48, height=48, border_radius=14,
+                             bgcolor=ACCENT_SOFT, alignment=ft.Alignment.CENTER),
+                ft.Column([file_title, file_caption], spacing=2, expand=True),
+            ], spacing=14),
+            ft.Row([choose, sample], wrap=True, spacing=6, run_spacing=6),
+        ], spacing=14)),
+    ], spacing=6)
     form.controls[:] = [
-        back,
-        panel(ft.Column([
-            heading("Configure analysis", 18), stage, solution, upload_card,
-            target, direction, run,
-        ], spacing=12)),
+        ft.Row([back]),
+        solution_section,
+        dataset_section,
+        target, direction,
+        ft.Row([run]),
     ]
-    # iOS: gradient header with the agent connection badge on the right.
+    # iOS: compact navigation bar with the app mark and the connection badge.
     refresh_connection_badge()
     brand = ft.Container(
-        padding=ft.Padding.symmetric(horizontal=16, vertical=14), border_radius=22,
-        gradient=ft.LinearGradient(
-            begin=ft.Alignment.TOP_LEFT, end=ft.Alignment.BOTTOM_RIGHT,
-            colors=["#0E1F3D", "#1B3A73", "#2457CA"],
-        ),
-        shadow=ft.BoxShadow(blur_radius=18, spread_radius=-6, color="#552457CA", offset=ft.Offset(0, 8)),
+        padding=ft.Padding.only(left=4, right=0, top=2, bottom=2),
         content=ft.Row([
             ft.Container(
-                content=ft.Icon(ft.Icons.INSIGHTS, color="#90E0C8", size=20),
-                bgcolor="#1AFFFFFF", border_radius=10, padding=7,
+                width=32, height=32, border_radius=9, gradient=GRADIENT, alignment=ft.Alignment.CENTER,
+                content=ft.Icon(ft.Icons.AUTO_AWESOME, color="#FFFFFF", size=18),
             ),
             ft.Column([
-                ft.Text("SriyaAi", color="#FFFFFF", size=18, weight=ft.FontWeight.BOLD),
-                ft.Text("Decision Intelligence", color="#C3D4F1", size=11),
+                text("SriyaAi", size=17, weight=ft.FontWeight.BOLD),
+                footnote("Decision Intelligence", size=11),
             ], spacing=0, expand=True),
             connection_badge,
         ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
     )
-    composer = ft.TextField(hint_text="Ask about your analysis", expand=True,
-                            border=ft.NoInputBorder(), on_submit=submit)
-    attach = ft.IconButton(ft.Icons.ATTACH_FILE, tooltip="Attach CSV or XLSX", on_click=pick_file)
+    # iOS: iMessage-style composer.
+    composer = ft.TextField(hint_text="Ask about your analysis", expand=True, text_size=15,
+                            border=ft.NoInputBorder(), dense=True, on_submit=submit)
+    attach = ft.IconButton(ft.Icons.ADD_ROUNDED, tooltip="Attach CSV or XLSX", on_click=pick_file,
+                           bgcolor=FILL, icon_color=ACCENT)
     chat_bar = ft.Container(
-        visible=False, bgcolor="#FFFFFF", border_radius=28, padding=6,
-        border=ft.Border.all(1, "#DCE6F8"),
-        shadow=ft.BoxShadow(blur_radius=16, spread_radius=-8, color="#33172640", offset=ft.Offset(0, 6)),
-        content=ft.Row([attach, composer, ft.IconButton(ft.Icons.ARROW_UPWARD_ROUNDED, tooltip="Send", bgcolor="#2457CA", icon_color="#FFFFFF", on_click=submit)]),
+        visible=False, padding=ft.Padding.only(top=4),
+        content=ft.Row([
+            attach,
+            ft.Container(
+                expand=True, bgcolor=CARD, border_radius=22, border=ft.Border.all(1, SEPARATOR),
+                padding=ft.Padding.only(left=14, right=4, top=2, bottom=2),
+                content=ft.Row([
+                    composer,
+                    ft.IconButton(ft.Icons.ARROW_UPWARD_ROUNDED, tooltip="Send", bgcolor=ACCENT,
+                                  icon_color="#FFFFFF", icon_size=18, on_click=submit),
+                ], spacing=4),
+            ),
+        ], spacing=8),
     )
-    timeline = ft.Column([title, subtitle, choices, form, messages, target_actions, progress, status, output],
-                         spacing=12, expand=True, scroll=ft.ScrollMode.AUTO)
-    workspace = ft.Column([brand, timeline, chat_bar], expand=True, spacing=12)
-    page.add(ft.SafeArea(content=ft.Container(content=workspace, padding=12), expand=True))
+    timeline = ft.Column([title, subtitle, choices, form, messages,
+                          ft.Container(content=target_actions, padding=ft.Padding.only(left=36)),
+                          progress, status, output],
+                         spacing=14, expand=True, scroll=ft.ScrollMode.AUTO)
+    workspace = ft.Column([brand, timeline, chat_bar], expand=True, spacing=10)
+    page.add(ft.SafeArea(content=ft.Container(content=workspace,
+                                              padding=ft.Padding.symmetric(horizontal=16, vertical=8)),
+                         expand=True))
     page.run_task(load_connection)
+
+    # Screenshot automation for the CI build only. The workflow launches the app
+    # with SRIYA_UI_SCENE set; the scene taps through the same handlers a user would.
+    async def show_scene(scene):
+        await asyncio.sleep(1)
+        name = "Other/s" if scene == "other" else "Sell 2 Ship"
+        select_mode(SimpleNamespace(control=SimpleNamespace(data=name)))
+        load_sample(None)
+        if scene == "results":
+            await analyze(None)
+        page.update()
+
+    scene = os.environ.get("SRIYA_UI_SCENE", "")
+    if scene in {"form", "other", "results"}:
+        page.run_task(show_scene, scene)
 
 
 if __name__ == "__main__":
