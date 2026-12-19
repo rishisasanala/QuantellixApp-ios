@@ -324,6 +324,7 @@ def main(page: ft.Page):
         title.value = "Choose a use case"
         subtitle.value = "Choose a workflow to analyze a dataset on this device."
         choices.visible, form.visible, chat_bar.visible = True, False, False
+        back.visible = False  # iOS: back link above the large title
         messages.controls.clear()
         show_dataset()
         reset_target()
@@ -358,6 +359,7 @@ def main(page: ft.Page):
             if is_sell else "Choose a dataset and the outcome you want to analyze."
         )
         choices.visible, form.visible, chat_bar.visible = False, True, True
+        back.visible = True  # iOS
         chat_message("Add a dataset to begin. You can also explore the workflow using the sample data.")
         stage.visible = solution.visible = is_sell
         solution_section.visible = is_sell  # iOS: section header and card
@@ -509,7 +511,7 @@ def main(page: ft.Page):
             style_tab(button, index == 0)
             tab_buttons.append(button)
         output.controls[:] = [
-            ft.Row([
+            ft.Row(key="results", controls=[
                 ft.Column([
                     footnote("RESULTS", size=12),
                     text("Your insights", size=28, weight=ft.FontWeight.BOLD),
@@ -523,6 +525,14 @@ def main(page: ft.Page):
         ]
         active_tab = select_tab
         select_tab(0)
+        page.run_task(scroll_to_results)  # iOS: bring the results into view
+
+    async def scroll_to_results():
+        await asyncio.sleep(0.4)  # let the results render first
+        try:
+            await timeline.scroll_to(scroll_key="results", duration=450)
+        except Exception:
+            logger.debug("Could not scroll to the results", exc_info=True)
 
     async def analyze(_):
         if file_path is None or progress.visible:
@@ -681,7 +691,7 @@ def main(page: ft.Page):
             ft.Row([
                 stat(str(len(CATALOGUE)), "Solutions"),
                 stat(str(len(TABS)), "Insight views"),
-                stat("On-device", "Analysis"),
+                stat("Local", "Analysis"),
             ], spacing=12),
         ], spacing=10),
     )
@@ -698,11 +708,18 @@ def main(page: ft.Page):
         footnote("Your files are analyzed on this iPhone.", size=12),
     ], spacing=8)
 
-    back = ft.TextButton("Back", icon=ft.Icons.CHEVRON_LEFT_ROUNDED, on_click=previous)
+    back = ft.Container(
+        visible=False, on_click=previous, border_radius=10, ink=True,
+        padding=ft.Padding.only(right=8, top=2, bottom=2),
+        content=ft.Row([
+            ft.Icon(ft.Icons.CHEVRON_LEFT_ROUNDED, color=ACCENT, size=26),
+            text("Back", size=17, color=ACCENT),
+        ], spacing=0, tight=True),
+    )
     choose = ios_button("Choose CSV or XLSX", icon=ft.Icons.UPLOAD_FILE_ROUNDED, on_click=pick_file)
     sample = ft.TextButton("Try sample data", icon=ft.Icons.SCIENCE_OUTLINED, on_click=load_sample)
     run = ios_button("Run analysis", icon=ft.Icons.PLAY_ARROW_ROUNDED, on_click=analyze, disabled=True)
-    run.expand = True
+    run.expand = choose.expand = True
     file_title = text("Upload a dataset", size=17, weight=ft.FontWeight.W_600)
     file_caption = footnote("CSV or Excel · Up to 50 MB")
     file_icon = ft.Icon(ft.Icons.UPLOAD_FILE_ROUNDED, size=24, color=ACCENT)
@@ -726,11 +743,11 @@ def main(page: ft.Page):
                              bgcolor=ACCENT_SOFT, alignment=ft.Alignment.CENTER),
                 ft.Column([file_title, file_caption], spacing=2, expand=True),
             ], spacing=14),
-            ft.Row([choose, sample], wrap=True, spacing=6, run_spacing=6),
+            ft.Row([choose]),
+            ft.Row([sample], alignment=ft.MainAxisAlignment.CENTER),
         ], spacing=14)),
     ], spacing=6)
     form.controls[:] = [
-        ft.Row([back]),
         solution_section,
         dataset_section,
         target, direction,
@@ -755,24 +772,30 @@ def main(page: ft.Page):
     # iOS: iMessage-style composer.
     composer = ft.TextField(hint_text="Ask about your analysis", expand=True, text_size=15,
                             border=ft.NoInputBorder(), dense=True, on_submit=submit)
-    attach = ft.IconButton(ft.Icons.ADD_ROUNDED, tooltip="Attach CSV or XLSX", on_click=pick_file,
-                           bgcolor=FILL, icon_color=ACCENT)
+    attach = ft.Container(
+        width=40, height=40, border_radius=20, bgcolor=FILL, alignment=ft.Alignment.CENTER,
+        tooltip="Attach CSV or XLSX", on_click=pick_file, ink=True,
+        content=ft.Icon(ft.Icons.ADD_ROUNDED, color=ACCENT, size=24),
+    )
     chat_bar = ft.Container(
         visible=False, padding=ft.Padding.only(top=4),
         content=ft.Row([
             attach,
             ft.Container(
                 expand=True, bgcolor=CARD, border_radius=22, border=ft.Border.all(1, SEPARATOR),
-                padding=ft.Padding.only(left=14, right=4, top=2, bottom=2),
+                padding=ft.Padding.only(left=14, right=4, top=3, bottom=3),
                 content=ft.Row([
                     composer,
-                    ft.IconButton(ft.Icons.ARROW_UPWARD_ROUNDED, tooltip="Send", bgcolor=ACCENT,
-                                  icon_color="#FFFFFF", icon_size=18, on_click=submit),
-                ], spacing=4),
+                    ft.Container(
+                        width=34, height=34, border_radius=17, gradient=GRADIENT,
+                        alignment=ft.Alignment.CENTER, tooltip="Send", on_click=submit, ink=True,
+                        content=ft.Icon(ft.Icons.ARROW_UPWARD_ROUNDED, color="#FFFFFF", size=20),
+                    ),
+                ], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             ),
-        ], spacing=8),
+        ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
     )
-    timeline = ft.Column([title, subtitle, choices, form, messages,
+    timeline = ft.Column([ft.Row([back]), title, subtitle, choices, form, messages,
                           ft.Container(content=target_actions, padding=ft.Padding.only(left=36)),
                           progress, status, output],
                          spacing=14, expand=True, scroll=ft.ScrollMode.AUTO)
