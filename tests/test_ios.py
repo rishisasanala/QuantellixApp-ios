@@ -201,6 +201,8 @@ class IOSAppTests(TestCase):
         tabs = output.controls[1].controls
         self.assertEqual([tab.content.value for tab in tabs], list(TABS))
         self.assert_layout_scrolls(workspace)
+        # scroll_to only finds controls keyed with ft.ScrollKey (a plain string never scrolls)
+        self.assertIsInstance(output.controls[0].key, ft.ScrollKey)
         body = output.controls[-1]
         for index, tab in enumerate(tabs):
             with self.subTest(tab=TABS[index]):

@@ -521,7 +521,8 @@ def main(page: ft.Page):
             style_tab(button, index == 0)
             tab_buttons.append(button)
         output.controls[:] = [
-            ft.Row(key="results", controls=[heading("Analysis results", 28)]),
+            # iOS: a ScrollKey (not a plain string key) makes this a scroll_to target.
+            ft.Row(key=ft.ScrollKey("results"), controls=[heading("Analysis results", 28)]),
             ft.Row(tab_buttons, scroll=ft.ScrollMode.HIDDEN, spacing=8),
             exports,
             export_status,
@@ -536,7 +537,7 @@ def main(page: ft.Page):
         try:
             await timeline.scroll_to(scroll_key="results", duration=450)
         except Exception:
-            logger.debug("Could not scroll to the results", exc_info=True)
+            logger.warning("Could not scroll to the results", exc_info=True)
 
     async def analyze(_):
         if file_path is None or progress.visible:
