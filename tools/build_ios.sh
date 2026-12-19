@@ -61,7 +61,7 @@ COMMON=(
   --yes            # install Flutter and other build tools without asking
   --module-name main_ios
   --bundle-id "$BUNDLE_ID"
-  --product SriyaAi
+  --product SriyaAI
   --splash-color "#F3F6FB"
   --info-plist "ITSAppUsesNonExemptEncryption=false" "UIFileSharingEnabled=true" "LSSupportsOpeningDocumentsInPlace=true"
 )

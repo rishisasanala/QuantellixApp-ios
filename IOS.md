@@ -1,4 +1,4 @@
-# SriyaAi for iOS
+# SriyaAI for iOS
 
 The iOS app is built from the same Flet project as the Android APK. Analysis, exports and chat run on the same code. The iOS changes are in separate files:
 
@@ -20,7 +20,7 @@ git diff --no-index src/main.py src/main_ios.py
 
 - **Its own design ("Aurora"):** follows Apple's Human Interface Guidelines. Large titles, a gradient hero card, workflows as an inset grouped list (like iOS Settings), iMessage-style chat with suggestion chips, a scrolling segmented tab strip, metric tiles and feature bars in the results, iOS-style filled buttons and haptics. The workflows and analysis are the same as on Android.
 - **Provider key:** Tap **Connect** in the header and paste a Gemini or OpenAI key. The app stores it in `Library/Caches`, which iOS excludes from backups. This is the iOS counterpart of the Android `no_backup` file. The app also reads `SRIYA_PROVIDER_API_KEY` and, like Android, a bundled `assets/provider-key.txt` if one is present. The build script refuses to bundle that file, because anyone with the `.ipa` can unzip it and read the key.
-- **iPad:** The PDF share sheet has a source position, which iPadOS requires.
+- **Same workflows, values and text as Android:** `main_ios.py` keeps Android's workflow code line for line, and `tests/test_ios.py` checks that every result tab shows exactly the same values and text as the Android views for the same analysis.
 
 ## Build paths
 
@@ -38,7 +38,7 @@ git diff --no-index src/main.py src/main_ios.py
 1. Installs the dependencies from `pyproject.toml` and runs all tests.
 2. Runs `flet build ios-simulator`.
 3. Boots an iPhone Simulator, installs and launches the app, and fails if the app crashes.
-4. Opens four screens and saves screenshots: `home`, `form` (Sell 2 Ship with sample data), `other` (Other/s target suggestions) and `results` (after a full sample analysis). The app opens a screen when it is launched with `SRIYA_UI_SCENE`; this has no effect in normal use.
+4. Opens four screens and saves screenshots: `home`, `form` (Sell 2 Ship setup), `other` (Other target suggestions for the sample data) and `results` (the Sell 2 Ship sample analysis, which starts by itself as on Android). The app opens a screen when it is launched with `SRIYA_UI_SCENE`; this has no effect in normal use.
 5. Uploads `SriyaAi-ios-simulator` (the zipped `.app`) and `SriyaAi-ios-screenshots`.
 
 The first run takes about 30–45 minutes because Flet downloads Flutter. Later runs use the cache. macOS minutes count 10× against the free private-repo allowance, so roughly 200 Mac minutes a month are free.

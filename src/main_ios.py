@@ -1,17 +1,15 @@
-"""iOS entry point for SriyaAi.
+"""iOS entry point for SriyaAI.
 
-This file starts as a copy of main.py (the Android entry point) so the two can
-be compared directly:  git diff --no-index src/main.py src/main_ios.py
+This file is a copy of main.py (the Android entry point) with only the visual
+layer changed, so both apps run the same workflows and show the same values
+and text. Compare them with:  git diff --no-index src/main.py src/main_ios.py
 
-Analysis, exports and chat follow main.py exactly. The iOS-only changes are
-marked with "iOS:" comments:
-  * Cupertino-adaptive controls, iOS haptics and a refreshed header.
-  * Provider key: can be entered in the app and stored in the iOS Caches
-    folder, which iOS excludes from backups (Android reads no_backup).
-  * iPad share sheet anchor (iPadOS needs a source position).
-  * Its own visual design ("Aurora", presentation_ios.py), following Apple's
-    Human Interface Guidelines. Only the look differs; the workflow handlers
-    below are the same as on Android.
+The iOS-only changes are marked "iOS:":
+  * Its own visual design ("Aurora", presentation_ios.py) following Apple's
+    Human Interface Guidelines; the workflow handlers are Android's.
+  * Provider key: entered in the app (Connect) and kept in the iOS Caches
+    folder, which iOS excludes from backups; or built into a demo build.
+  * Haptics, scroll-to-results and screenshot scenes for the CI build.
 Build with:  flet build ipa --module-name main_ios   (see IOS.md)
 """
 import asyncio
@@ -24,28 +22,31 @@ from types import SimpleNamespace
 
 import flet as ft
 
-from analysis import MAX_BYTES, TABS, UPLOAD_LIMIT_MESSAGE, match_target, read_dataset, run_other, run_sell, suggested_targets
+from analysis import CATALOGUE, MAX_BYTES, TABS, UPLOAD_LIMIT_MESSAGE, match_target, read_dataset, run_other, run_sell, suggested_targets, target_profile
 from exporting import dashboard_pdf
 from sample_data import delivery_sample
 from narration import direct_agent
+# iOS: the same names as main.py imports, styled for iOS, plus the iOS components.
 from presentation_ios import (
-    ACCENT, ACCENT_SOFT, BG, CARD, FILL, GRADIENT, GREEN, INK, SECONDARY, SEPARATOR, SHADOW,
-    card, footnote, headline, icon_tile, pill, result_view, section_header, text,
+    ACCENT_INK, ACCENT_SURFACE, BACKGROUND, BRAND_BUTTON, INK, LINE, PRIMARY, SURFACE, TEAL,
+    heading, panel, result_view, supporting,
+    ACCENT, ACCENT_SOFT, CARD, FILL, GRADIENT, GREEN, SECONDARY, SEPARATOR, SHADOW,
+    card, footnote, icon_tile, section_header, text,
 )
 
-CATALOGUE = json.loads((Path(__file__).parent / "assets" / "catalogue.json").read_text())
 logger = logging.getLogger(__name__)
 
 
 def main(page: ft.Page):
-    page.title = "SriyaAi"
+    page.title = "SriyaAI"
     page.padding = 0
+    # iOS: the Aurora design is a light design.
     page.theme = ft.Theme(color_scheme_seed=ACCENT, use_material3=True)
-    page.bgcolor = BG
+    page.theme_mode = ft.ThemeMode.LIGHT
+    page.bgcolor = BACKGROUND
     # iOS: render buttons, switches and dialogs as native Cupertino controls.
     page.adaptive = True
     picker = ft.FilePicker()
-    share = ft.Share()
     haptics = ft.HapticFeedback()
 
     async def tap_feedback(strong=False):
@@ -56,15 +57,16 @@ def main(page: ft.Page):
             logger.debug("Haptic feedback unavailable", exc_info=True)
     work = TemporaryDirectory(prefix="sriya-input-")
     file_path = None
-    csv_path = Path(work.name) / "exports" / "sriya-sxi.csv"
+    csv_path = Path(work.name) / "exports" / "sriya-master-dataset.csv"
     csv_path.parent.mkdir()
     mode = None
     frame = None
 
-    # iOS: Large Title and secondary subtitle, as in Apple's own apps.
-    title = ft.Text("Choose a use case", size=34, color=INK, weight=ft.FontWeight.BOLD)
-    subtitle = footnote("Choose a workflow to analyze a dataset on this device.", size=15)
-    status = ft.Text(color=SECONDARY, size=13, selectable=True)
+    title = ft.Text("What Would You Like To Analyze?", size=30, color=INK, weight=ft.FontWeight.BOLD)  # iOS: Large Title
+    subtitle = supporting("")
+    subtitle.visible = False
+    title_block = ft.Container(content=title, padding=ft.Padding(top=14))
+    status = ft.Text(color=TEAL, selectable=True)
     output = ft.Column()
     messages = ft.Column(spacing=8)
     target_step = None
@@ -110,7 +112,6 @@ def main(page: ft.Page):
             content=text(caption, size=14, color=ACCENT, weight=ft.FontWeight.W_500),
         )
 
-
     def clear_report():
         nonlocal report, active_tab
         report = active_tab = None
@@ -121,7 +122,7 @@ def main(page: ft.Page):
         target.value = None
         target_actions.controls.clear()
         target_actions.visible = False
-        composer.hint_text = "Ask about your analysis"
+        composer.hint_text = "Ask anything about your data"
 
     def offer_targets(candidates):
         nonlocal target_step
@@ -134,7 +135,7 @@ def main(page: ft.Page):
             name = item["target_col"]
             task = item.get("task_type")
             caption = f"{name} · {task.title()}" if task else name
-            buttons.append(choice_chip(caption, name, choose_target))
+            buttons.append(choice_chip(caption, name, choose_target))  # iOS
         target_actions.controls = [ft.Row(buttons, wrap=True, spacing=8, run_spacing=8)]
         target_actions.visible = True
         run.disabled = True
@@ -148,12 +149,15 @@ def main(page: ft.Page):
         if frame is None or frame[name].nunique(dropna=True) < 2:
             chat_message("Choose a column with at least two distinct values.")
             return
+        profile = target_profile(frame, name)
         target.value = name
+        if profile.get("sample_summary"):
+            chat_message(f"{profile['task_type'].title()} target. {profile['sample_summary']}")
         target_step = "direction"
         composer.hint_text = "Type Increase or Decrease"
         chat_message(f"Set the optimization objective for {name}. Should the analysis find ways to increase or decrease it?")
         target_actions.controls = [ft.Row([
-            choice_chip(goal, goal, choose_direction)
+            choice_chip(goal, goal, choose_direction)  # iOS
             for goal in ("Increase", "Decrease")
         ], wrap=True, spacing=8)]
 
@@ -165,22 +169,11 @@ def main(page: ft.Page):
         target_step = None
         direction.value = goal
         target_actions.visible = False
-        composer.hint_text = "Ask about your analysis"
+        composer.hint_text = "Ask anything about your data"
         chat_message(f"{goal} {target.value}", user=True)
         await analyze(None)
 
-    # iOS: "working" card with the system activity indicator.
-    progress = ft.Container(
-        visible=False, bgcolor=CARD, border_radius=18, shadow=SHADOW,
-        padding=ft.Padding.symmetric(horizontal=16, vertical=14),
-        content=ft.Row([
-            ft.CupertinoActivityIndicator(radius=11, color=ACCENT),
-            ft.Column([
-                text("Working on it", size=15, weight=ft.FontWeight.W_600),
-                footnote("Analysis runs on this device. Large files take a little longer."),
-            ], spacing=2, expand=True),
-        ], spacing=14),
-    )
+    progress = ft.ProgressBar(visible=False, color=ACCENT, bgcolor=FILL, bar_height=4, border_radius=2)
     form = ft.Column(visible=False, spacing=14)
     target = ft.Dropdown(label="Target column", visible=False, filled=True, fill_color=FILL, border_radius=12, border_width=0)
     direction = ft.Dropdown(
@@ -304,9 +297,11 @@ def main(page: ft.Page):
                     weight=ft.FontWeight.W_600),
         ], spacing=4, tight=True)
 
-    stage = ft.Dropdown(label="Stage", options=[ft.DropdownOption(name) for name in stages],
+    stage = ft.Dropdown(label="Choose A Module", options=[ft.DropdownOption(name) for name in stages],
                         expand=True, filled=True, fill_color=FILL, border_radius=12, border_width=0)
-    solution = ft.Dropdown(label="Solution", expand=True, filled=True, fill_color=FILL, border_radius=12, border_width=0)
+    solution = ft.Dropdown(hint_text="Select A Solution", expand=True, filled=True, fill_color=FILL, border_radius=12, border_width=0)
+    solution_field = ft.Column([heading("Solution", 13), solution], spacing=5)
+    form_heading = heading("Add your data", 18)
 
     def set_stage(_=None):
         solution.options = [
@@ -318,51 +313,62 @@ def main(page: ft.Page):
 
     stage.on_select = set_stage
 
-    def home(_=None):
-        nonlocal mode, file_path, frame
-        mode, file_path, frame = None, None, None
-        title.value = "Choose a use case"
-        subtitle.value = "Choose a workflow to analyze a dataset on this device."
-        choices.visible, form.visible, chat_bar.visible = True, False, False
-        back.visible = False  # iOS: back link above the large title
+    def clear_dataset(_=None):
+        nonlocal file_path, frame
+        if progress.visible or choose.disabled:
+            return
+        if file_path is not None:
+            file_path.unlink(missing_ok=True)
+        file_path, frame = None, None
+        for exported_file in csv_path.parent.iterdir():
+            if exported_file.is_file():
+                exported_file.unlink(missing_ok=True)
         messages.controls.clear()
+        composer.value = ""
         show_dataset()
         reset_target()
+        direction.value = "Decrease"
         status.value = ""
         clear_report()
+        run.disabled = True
         page.update()
 
     def previous(_):
+        nonlocal mode
         if progress.visible or choose.disabled:
             return
-        if mode == "Other/s" and frame is not None and (target_step == "direction" or report is not None):
-            clear_report()
-            status.value = ""
-            offer_targets(suggested_targets(frame))
-            page.update()
-            return
-        if report is not None:
-            clear_report()
-            status.value = ""
-            page.update()
-            return
-        home()
+        clear_dataset()
+        mode = None
+        stage.value = solution.value = None
+        title.value = "What Would You Like To Analyze?"
+        subtitle.visible = False
+        title_block.padding = ft.Padding(top=14)
+        choices.visible, form.visible, chat_bar.visible = True, False, False
+        back.visible = False  # iOS: back link above the large title
+        page.update()
+
+    async def system_back(event):
+        await event.control.confirm_pop(False)
+        if mode is not None:
+            previous(event)
 
     def select_mode(event):
         nonlocal mode
         page.run_task(tap_feedback)  # iOS
         mode = event.control.data
         title.value = mode
+        title_block.padding = None
+        subtitle.visible = True
         is_sell = mode == "Sell 2 Ship"
         subtitle.value = (
-            "Choose a stage and solution, then import the matching dataset."
-            if is_sell else "Choose a dataset and the outcome you want to analyze."
+            "Select a module and its solution to begin your analysis."
+            if is_sell else "Add your data, then choose the outcome you want to understand."
         )
         choices.visible, form.visible, chat_bar.visible = False, True, True
+        form_heading.value = "Choose a solution" if is_sell else "Add your data"
+        stage.visible = solution_field.visible = is_sell
+        solution_section.visible = is_sell  # iOS: the module and solution card
         back.visible = True  # iOS
-        chat_message("Add a dataset to begin. You can also explore the workflow using the sample data.")
-        stage.visible = solution.visible = is_sell
-        solution_section.visible = is_sell  # iOS: section header and card
         stage.value = stages[0] if is_sell else None
         target.visible = direction.visible = False
         run.disabled = True
@@ -370,8 +376,9 @@ def main(page: ft.Page):
 
     async def pick_file(_):
         nonlocal file_path, frame
-        if progress.visible or choose.disabled:
+        if progress.visible or choose.disabled or file_path is not None:
             return
+        attach.disabled = True
         choose.disabled = run.disabled = back.disabled = sample.disabled = True
         page.update()
         try:
@@ -393,13 +400,18 @@ def main(page: ft.Page):
                     candidate.write_bytes(source.read(MAX_BYTES + 1))
             else:
                 raise ValueError("The selected file could not be read.")
+            progress.visible = True
+            status.value = "Reading and validating dataset…"
+            page.update()
             frame = await asyncio.to_thread(read_dataset, candidate)
             file_path = candidate
             show_dataset(item.name, len(frame))
-            status.value = f"{item.name} · {len(frame):,} rows"
-            chat_message(f"Dataset ready. {status.value}.")
-            if mode == "Other/s":
+            chat_message(f"Dataset ready. {item.name} · {len(frame):,} rows.")
+            if mode == "Other":
+                status.value = "Identifying suitable target columns…"
+                page.update()
                 offer_targets(await asyncio.to_thread(suggested_targets, frame))
+            status.value = ""
             clear_report()
         except (OSError, ValueError) as error:
             status.value = str(error)
@@ -408,29 +420,35 @@ def main(page: ft.Page):
             reset_target()
             clear_report()
         finally:
+            progress.visible = False
+            attach.disabled = file_path is not None
             choose.disabled = back.disabled = sample.disabled = False
             run.disabled = frame is None or target_step is not None
             page.update()
 
-    def load_sample(_):
+    async def load_sample(_):
         nonlocal file_path, frame
+        if progress.visible or file_path is not None:
+            return
         frame = delivery_sample()
         file_path = Path(work.name) / "synthetic-delivery.csv"
         frame.to_csv(file_path, index=False)
         clear_report()
-        show_dataset("Sample delivery dataset", len(frame))
-        status.value = f"Sample delivery dataset · {len(frame):,} rows"
-        chat_message("Sample dataset ready.")
+        show_dataset("Sample delivery data", len(frame))
+        status.value = f"Sample delivery data · {len(frame):,} rows"
         if mode == "Sell 2 Ship":
             stage.value = next(row["category_label"] for row in CATALOGUE if row["badge"] == "E4")
             set_stage()
             solution.value = "E4"
+            chat_message("Your data looks good. Starting the analysis now.")
         else:
             offer_targets(suggested_targets(frame))
         run.disabled = target_step is not None
         page.update()
+        if mode == "Sell 2 Ship":
+            await analyze(None)
 
-    def show_results(results):
+    def show_results(results, solution_code):
         nonlocal report, active_tab
         report = results
         body = ft.Column()
@@ -439,36 +457,24 @@ def main(page: ft.Page):
         def select_tab(index):
             nonlocal selected_tab
             selected_tab = TABS[index]
-            csv_button.visible = selected_tab != "Agentic" and csv_path.is_file()
-            body.controls[:] = [result_view(selected_tab, results[selected_tab])]
+            csv_button.visible = selected_tab != "Agentic Summary" and csv_path.is_file()
+            body.controls[:] = [result_view(selected_tab, results[selected_tab], solution_code=solution_code)]
             for position, button in enumerate(tab_buttons):
-                style_tab(button, position == index)
+                style_tab(button, position == index)  # iOS
             page.update()
 
         exports = ft.Row(wrap=True, spacing=8, run_spacing=8)
-        export_status = footnote("")
+        export_status = supporting("")
 
-        async def save_export(filename, make_payload, *, share_pdf=False):
+        async def save_export(filename, make_payload):
             for button in exports.controls:
                 button.disabled = True
             export_status.value = "Preparing export…"
             page.update()
             try:
                 payload = await asyncio.to_thread(make_payload)
-                if share_pdf and page.platform.is_mobile():
-                    path = csv_path.parent / filename
-                    await asyncio.to_thread(path.write_bytes, payload)
-                    # iOS: iPadOS presents the share sheet as a popover and needs a
-                    # source position. The iPhone ignores it.
-                    origin = ft.Offset((page.width or 0) / 2, (page.height or 0) / 2)
-                    await share.share_files(
-                        [ft.ShareFile(path=str(path), mime_type="application/pdf", name=filename)],
-                        title="Export dashboard PDF", share_position_origin=origin,
-                    )
-                    export_status.value = ""
-                    return
                 destination = await picker.save_file(
-                    dialog_title="Export analysis results", file_name=filename, src_bytes=payload,
+                    dialog_title="Save analysis results", file_name=filename, src_bytes=payload,
                 )
                 export_status.value = "Analysis export saved." if destination else ""
             except Exception:
@@ -480,19 +486,21 @@ def main(page: ft.Page):
                 page.update()
 
         async def export_pdf(_):
-            if selected_tab == "Agentic":
+            if selected_tab == "Agentic Summary":
                 filename = "sriya-agentic-summary.pdf"
-                sections = {"Agentic": results["Agentic"]}
+                sections = {"Agentic Summary": results["Agentic Summary"]}
             else:
                 filename = "sriya-dashboard.pdf"
-                sections = {name: result for name, result in results.items() if name != "Agentic"}
-            await save_export(filename, lambda: dashboard_pdf(sections), share_pdf=True)
+                sections = {name: result for name, result in results.items() if name != "Agentic Summary"}
+            await save_export(filename, lambda: dashboard_pdf(sections))
 
         async def export_csv(_):
-            await save_export("sriya-sxi.csv", csv_path.read_bytes)
+            await save_export("sriya-master-dataset.csv", csv_path.read_bytes)
 
-        csv_button = ios_button("SXI CSV", icon=ft.Icons.DOWNLOAD_ROUNDED, on_click=export_csv, light=True)
-        exports.controls = [ios_button("Share PDF", icon=ft.Icons.IOS_SHARE, on_click=export_pdf), csv_button]
+        csv_button = ios_button("Export master dataset", icon=ft.Icons.DOWNLOAD_ROUNDED,
+                                on_click=export_csv, light=True)
+        exports.controls = [csv_button, ios_button("Export as PDF", icon=ft.Icons.PICTURE_AS_PDF_OUTLINED,
+                                                   on_click=export_pdf)]
 
         # iOS: horizontally scrolling segmented tabs, like the Apple Health app.
         def style_tab(button, selected):
@@ -511,13 +519,7 @@ def main(page: ft.Page):
             style_tab(button, index == 0)
             tab_buttons.append(button)
         output.controls[:] = [
-            ft.Row(key="results", controls=[
-                ft.Column([
-                    footnote("RESULTS", size=12),
-                    text("Your insights", size=28, weight=ft.FontWeight.BOLD),
-                ], spacing=0, expand=True),
-                pill("Complete", ft.Icons.CHECK_CIRCLE_ROUNDED, color=GREEN, bgcolor="#E4F7E9"),
-            ], vertical_alignment=ft.CrossAxisAlignment.END),
+            ft.Row(key="results", controls=[heading("Analysis results", 28)]),
             ft.Row(tab_buttons, scroll=ft.ScrollMode.HIDDEN, spacing=8),
             exports,
             export_status,
@@ -541,7 +543,7 @@ def main(page: ft.Page):
             status.value = "Choose a Sell 2 Ship solution."
             page.update()
             return
-        if mode == "Other/s" and not target.value:
+        if mode == "Other" and not target.value:
             status.value = "Choose a target column."
             page.update()
             return
@@ -554,30 +556,48 @@ def main(page: ft.Page):
 
         loop = asyncio.get_running_loop()
 
-        def show_agent_progress():
-            status.value = "Agent working…"
+        activity = ft.Column([heading("Analyzing your data", 16)], spacing=8)
+        last_stage = None
+
+        def finish_stage(failed=False):
+            if last_stage is None:
+                return
+            icon = last_stage.controls[0]
+            icon.icon = ft.Icons.ERROR_OUTLINE if failed else ft.Icons.CHECK_CIRCLE_OUTLINE
+            icon.color = ft.Colors.ERROR if failed else TEAL
+
+        def show_progress(message):
+            nonlocal last_stage
+            finish_stage()
+            status.value = message
+            last_stage = ft.Row([
+                ft.Icon(ft.Icons.HOURGLASS_TOP, size=17, color=PRIMARY),
+                ft.Text(message.rstrip("…"), expand=True, size=13, color=INK),
+            ])
+            activity.controls.append(last_stage)
             page.update()
 
-        def agent_started():
-            loop.call_soon_threadsafe(show_agent_progress)
+        def report_progress(message):
+            loop.call_soon_threadsafe(show_progress, message)
 
         run.disabled = choose.disabled = back.disabled = sample.disabled = True
         progress.visible = True
         clear_report()
         csv_path.unlink(missing_ok=True)
         status.value = "Running analysis…"
-        chat_message(status.value)
+        messages.controls.append(panel(activity))
         page.update()
         try:
             if mode == "Sell 2 Ship":
                 result = await asyncio.to_thread(run_sell, file_path, solution.value,
-                                                 agent=agent, on_agent_start=agent_started, csv_path=csv_path)
+                                                 agent=agent, on_progress=report_progress, csv_path=csv_path)
             else:
                 result = await asyncio.to_thread(run_other, file_path, target.value, direction.value,
-                                                 agent=agent, on_agent_start=agent_started, csv_path=csv_path)
+                                                 agent=agent, on_progress=report_progress, csv_path=csv_path)
+            finish_stage()
             status.value = "Analysis complete"
             chat_message("Your analysis is complete. Review the results or ask for an explanation of a finding.")
-            show_results(result)
+            show_results(result, solution.value if mode == "Sell 2 Ship" else "C1")
             await tap_feedback(strong=True)  # iOS
         except ValueError as error:
             status.value = str(error)
@@ -588,6 +608,9 @@ def main(page: ft.Page):
             status.value = "The analysis could not complete. Check the input and the application logs."
             logger.exception("Analysis failed")
         finally:
+            if report is None:
+                finish_stage(failed=True)
+                activity.controls.append(supporting(status.value))
             progress.visible = run.disabled = choose.disabled = back.disabled = sample.disabled = False
             page.update()
 
@@ -623,7 +646,7 @@ def main(page: ft.Page):
                 page.update()
                 try:
                     agent = direct_agent(provider_key)
-                    evidence = {name: report[name] for name in ("Score", "Improve", "Agentic")}
+                    evidence = {name: report[name] for name in ("Score", "Improve", "Agentic Summary")}
                     prompt = json.dumps({"question": question, "evidence": evidence}, default=str)
                     response = await asyncio.to_thread(
                         agent.complete, prompt[:25000],
@@ -636,15 +659,16 @@ def main(page: ft.Page):
                     chat_message("Online follow-up unavailable. The analysis panels are ready.")
                 finally:
                     progress.visible = False
-                    attach.disabled = back.disabled = choose.disabled = sample.disabled = run.disabled = False
+                    back.disabled = choose.disabled = sample.disabled = run.disabled = False
+                    attach.disabled = file_path is not None
             elif not tab:
-                chat_message("Ask for EDA, Score, Correlate, Decision Tree, Predictions, Improve, or Agentic.")
+                chat_message("Ask for EDA, Score, Correlation Chart, Decision Tree, Predictions, Improve, or Agentic Summary.")
         page.update()
 
     # iOS: filled buttons for the main actions.
-    def ios_button(text_value, icon=None, on_click=None, data=None, disabled=False, light=False):
+    def ios_button(text_value, icon=None, on_click=None, data=None, disabled=False, light=False, visible=True):
         return ft.CupertinoFilledButton(
-            text_value, icon=icon, on_click=on_click, data=data, disabled=disabled,
+            text_value, icon=icon, on_click=on_click, data=data, disabled=disabled, visible=visible,
             bgcolor=ACCENT_SOFT if light else ACCENT,
             color=ACCENT if light else "#FFFFFF",
             icon_color=ACCENT if light else "#FFFFFF",
@@ -653,15 +677,14 @@ def main(page: ft.Page):
         )
 
     # iOS home: a hero card, then the workflows as an inset grouped list
-    # (the pattern of iOS Settings) instead of large cards.
+    # (the pattern of iOS Settings). Same workflows and wording as Android.
     def workflow_row(name, description, icon, color):
         return ft.Container(
             data=name, on_click=select_mode, ink=True,
             padding=ft.Padding.symmetric(horizontal=16, vertical=14),
             content=ft.Row([
                 icon_tile(icon, color, 40),
-                ft.Column([text(name, size=17, weight=ft.FontWeight.W_600), footnote(description)],
-                          spacing=2, expand=True),
+                ft.Column([heading(name, 17), footnote(description)], spacing=2, expand=True),
                 ft.Icon(ft.Icons.CHEVRON_RIGHT_ROUNDED, color="#C7C7CC"),
             ], spacing=14),
         )
@@ -680,7 +703,7 @@ def main(page: ft.Page):
                 bgcolor="#33FFFFFF",
                 content=ft.Row([
                     ft.Icon(ft.Icons.AUTO_AWESOME, size=13, color="#FFFFFF"),
-                    ft.Text("Decision intelligence", size=12, color="#FFFFFF", weight=ft.FontWeight.W_600),
+                    ft.Text("Decision Intelligence", size=12, color="#FFFFFF", weight=ft.FontWeight.W_600),
                 ], spacing=5, tight=True),
             ),
             ft.Text("Turn any dataset into clear next steps.", size=22, color="#FFFFFF",
@@ -699,15 +722,14 @@ def main(page: ft.Page):
         hero,
         section_header("Workflows"),
         card(ft.Column([
-            workflow_row("Sell 2 Ship", "Use a catalogue solution for supply chain and operations.",
+            workflow_row("Sell 2 Ship", "Select a catalogue solution to analyze demand and supply chain operations.",
                          ft.Icons.LOCAL_SHIPPING_ROUNDED, "#FF9500"),
             ft.Container(height=1, bgcolor=SEPARATOR, margin=ft.Margin.only(left=70)),
-            workflow_row("Other/s", "Select an outcome from your own data for local analysis.",
+            workflow_row("Other", "Select a custom target to analyse your dataset.",
                          ft.Icons.INSIGHTS_ROUNDED, ACCENT),
         ], spacing=0), padding=0),
-        footnote("Your files are analyzed on this iPhone.", size=12),
     ], spacing=8)
-
+    # iOS: back link above the large title, filled iOS buttons.
     back = ft.Container(
         visible=False, on_click=previous, border_radius=10, ink=True,
         padding=ft.Padding.only(right=8, top=2, bottom=2),
@@ -716,40 +738,43 @@ def main(page: ft.Page):
             text("Back", size=17, color=ACCENT),
         ], spacing=0, tight=True),
     )
-    choose = ios_button("Choose CSV or XLSX", icon=ft.Icons.UPLOAD_FILE_ROUNDED, on_click=pick_file)
-    sample = ft.TextButton("Try sample data", icon=ft.Icons.SCIENCE_OUTLINED, on_click=load_sample)
+    choose = ios_button("Choose file", icon=ft.Icons.UPLOAD_FILE_ROUNDED, on_click=pick_file)
+    sample = ft.TextButton("Try with sample data", icon=ft.Icons.SCIENCE_OUTLINED, on_click=load_sample,
+                           style=BRAND_BUTTON)
     run = ios_button("Run analysis", icon=ft.Icons.PLAY_ARROW_ROUNDED, on_click=analyze, disabled=True)
     run.expand = choose.expand = True
-    file_title = text("Upload a dataset", size=17, weight=ft.FontWeight.W_600)
-    file_caption = footnote("CSV or Excel · Up to 50 MB")
-    file_icon = ft.Icon(ft.Icons.UPLOAD_FILE_ROUNDED, size=24, color=ACCENT)
+    file_title = heading("Upload Your File", 17)
+    file_caption = supporting("CSV or Excel · Up to 50 MB · Fewer than 20,000 rows")
+    file_icon = ft.Icon(ft.Icons.UPLOAD_FILE_ROUNDED, size=24, color=PRIMARY)
+
+    remove = ios_button("Remove", icon=ft.Icons.DELETE_OUTLINE, on_click=clear_dataset, light=True,
+                        visible=False)
 
     def show_dataset(name=None, rows=None):
-        file_title.value = name or "Upload a dataset"
-        file_caption.value = f"{rows:,} rows · Ready for analysis" if name else "CSV or Excel · Up to 50 MB"
-        file_icon.icon = ft.Icons.CHECK_CIRCLE_ROUNDED if name else ft.Icons.UPLOAD_FILE_ROUNDED
-        file_icon.color = GREEN if name else ACCENT
-        choose.content = "Replace dataset" if name else "Choose CSV or XLSX"
+        file_title.value = name or "Upload Your File"
+        file_caption.value = f"{rows:,} rows · Ready" if name else "CSV or Excel · Up to 50 MB · Fewer than 20,000 rows"
+        file_icon.icon = ft.Icons.CHECK_CIRCLE_ROUNDED if name else ft.Icons.UPLOAD_FILE_ROUNDED  # iOS
+        file_icon.color = GREEN if name else PRIMARY
+        choose.visible = sample.visible = not name
+        remove.visible = bool(name)
+        attach.disabled = bool(name)
 
-    solution_section = ft.Column([
-        section_header("Solution"),
-        card(ft.Column([ft.Row([stage]), ft.Row([solution])], spacing=10)),
-    ], spacing=6)
-    dataset_section = ft.Column([
-        section_header("Dataset"),
-        card(ft.Column([
-            ft.Row([
-                ft.Container(content=file_icon, width=48, height=48, border_radius=14,
-                             bgcolor=ACCENT_SOFT, alignment=ft.Alignment.CENTER),
-                ft.Column([file_title, file_caption], spacing=2, expand=True),
-            ], spacing=14),
-            ft.Row([choose]),
-            ft.Row([sample], alignment=ft.MainAxisAlignment.CENTER),
-        ], spacing=14)),
-    ], spacing=6)
+    # iOS: grouped sections instead of one panel; same fields and order as Android.
+    solution_section = card(ft.Column([ft.Row([stage]), solution_field], spacing=12))
+    upload_card = card(ft.Column([
+        ft.Row([
+            ft.Container(content=file_icon, width=48, height=48, border_radius=14,
+                         bgcolor=ACCENT_SOFT, alignment=ft.Alignment.CENTER),
+            ft.Column([file_title, file_caption], spacing=2, expand=True),
+        ], spacing=14),
+        ft.Row([choose]),
+        ft.Row([sample], alignment=ft.MainAxisAlignment.CENTER),
+        ft.Row([remove]),
+    ], spacing=12))
     form.controls[:] = [
+        ft.Container(content=form_heading, padding=ft.Padding.only(left=4)),
         solution_section,
-        dataset_section,
+        upload_card,
         target, direction,
         ft.Row([run]),
     ]
@@ -763,14 +788,14 @@ def main(page: ft.Page):
                 content=ft.Icon(ft.Icons.AUTO_AWESOME, color="#FFFFFF", size=18),
             ),
             ft.Column([
-                text("SriyaAi", size=17, weight=ft.FontWeight.BOLD),
+                text("SriyaAI", size=17, weight=ft.FontWeight.BOLD),
                 footnote("Decision Intelligence", size=11),
             ], spacing=0, expand=True),
             connection_badge,
         ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
     )
     # iOS: iMessage-style composer.
-    composer = ft.TextField(hint_text="Ask about your analysis", expand=True, text_size=15,
+    composer = ft.TextField(hint_text="Ask anything about your data", expand=True, text_size=15,
                             border=ft.NoInputBorder(), dense=True, on_submit=submit)
     attach = ft.Container(
         width=40, height=40, border_radius=20, bgcolor=FILL, alignment=ft.Alignment.CENTER,
@@ -795,7 +820,7 @@ def main(page: ft.Page):
             ),
         ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
     )
-    timeline = ft.Column([ft.Row([back]), title, subtitle, choices, form, messages,
+    timeline = ft.Column([ft.Row([back]), title_block, subtitle, choices, form, messages,
                           ft.Container(content=target_actions, padding=ft.Padding.only(left=36)),
                           progress, status, output],
                          spacing=14, expand=True, scroll=ft.ScrollMode.AUTO)
@@ -803,17 +828,19 @@ def main(page: ft.Page):
     page.add(ft.SafeArea(content=ft.Container(content=workspace,
                                               padding=ft.Padding.symmetric(horizontal=16, vertical=8)),
                          expand=True))
+    if page.platform == ft.PagePlatform.ANDROID:
+        page.views[0].can_pop = False
+        page.views[0].on_confirm_pop = system_back
+        page.update()
     page.run_task(load_connection)
 
-    # Screenshot automation for the CI build only. The workflow launches the app
-    # with SRIYA_UI_SCENE set; the scene taps through the same handlers a user would.
+    # iOS: screenshot automation for the CI build only. The workflow launches the
+    # app with SRIYA_UI_SCENE set; the scene taps through the same handlers a user would.
     async def show_scene(scene):
         await asyncio.sleep(1)
-        name = "Other/s" if scene == "other" else "Sell 2 Ship"
-        select_mode(SimpleNamespace(control=SimpleNamespace(data=name)))
-        load_sample(None)
-        if scene == "results":
-            await analyze(None)
+        select_mode(SimpleNamespace(control=SimpleNamespace(data="Other" if scene == "other" else "Sell 2 Ship")))
+        if scene in {"other", "results"}:
+            await load_sample(None)  # Sell 2 Ship starts the analysis by itself, as on Android
         page.update()
 
     scene = os.environ.get("SRIYA_UI_SCENE", "")

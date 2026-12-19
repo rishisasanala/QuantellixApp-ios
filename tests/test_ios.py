@@ -1,5 +1,10 @@
-"""Tests for the iOS entry point (src/main_ios.py) and its design (presentation_ios.py)."""
+"""Tests for the iOS app (src/main_ios.py, src/presentation_ios.py).
+
+They check the iOS workflows end to end and that every result tab shows the
+same values and text as the Android app.
+"""
 import asyncio
+import dataclasses
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,39 +15,65 @@ from unittest.mock import AsyncMock, Mock, patch
 import flet as ft
 
 import main_ios
-from analysis import TABS
+import presentation
+import presentation_ios
+from analysis import CATALOGUE, TABS, run_other, run_sell
+from sample_data import delivery_sample
+
+SHELL = os.environ.get("SRIYA_TEST_SHELL") == "1"
 
 
-def build(platform=ft.PagePlatform.IOS, cache_dir=None):
+def build(platform=ft.PagePlatform.IOS, cache_dir=None, module=main_ios):
     page = Mock(spec=ft.Page)
     page.platform = platform
     page.web = False
     page.width, page.height = 390, 844
+    page.views = [Mock()]
     storage = Mock()
     storage.get_application_cache_directory = AsyncMock(return_value=str(cache_dir or "."))
-    with patch.object(main_ios.ft, "StoragePaths", return_value=storage), \
-            patch.object(main_ios.ft, "HapticFeedback", return_value=Mock()):
-        main_ios.main(page)
+    with patch.object(module.ft, "StoragePaths", return_value=storage), \
+            patch.object(module.ft, "HapticFeedback", return_value=Mock()):
+        module.main(page)
     workspace = page.add.call_args.args[0].content.content
     return page, workspace
 
 
+def children(control):
+    """Every control nested in a control's fields (content, controls, title, spans, ...)."""
+    if not dataclasses.is_dataclass(control):
+        return []
+    found = []
+    for field in dataclasses.fields(control):
+        if field.name.startswith("_") or field.name in {"parent", "page"}:
+            continue
+        value = getattr(control, field.name, None)
+        items = value if isinstance(value, list) else [value]
+        found.extend(item for item in items if isinstance(item, (ft.Control, ft.TextSpan)))
+    return found
+
+
 def walk(control):
-    """Yield a control and everything inside it."""
     yield control
-    children = []
-    for name in ("content", "controls"):
-        value = getattr(control, name, None)
-        if isinstance(value, ft.Control):
-            children.append(value)
-        elif isinstance(value, list):
-            children.extend(item for item in value if isinstance(item, ft.Control))
-    for child in children:
+    for child in children(control):
         yield from walk(child)
 
 
 def find(root, predicate):
     return [control for control in walk(root) if predicate(control)]
+
+
+def shown_text(control):
+    """Every string a user can read in a rendered view, in order."""
+    strings = []
+    for item in walk(control):
+        if isinstance(item, (ft.Text, ft.TextSpan)) and isinstance(item.value if isinstance(item, ft.Text) else item.text, str):
+            value = item.value if isinstance(item, ft.Text) else item.text
+            if value:
+                strings.append(value)
+        elif isinstance(item, (ft.Button, ft.TextButton, ft.OutlinedButton, ft.CupertinoFilledButton)) \
+                and isinstance(item.content, str):
+            strings.append(item.content)
+    return strings
 
 
 def labelled(root, kind, value):
@@ -52,10 +83,10 @@ def labelled(root, kind, value):
 class IOSAppTests(TestCase):
     def test_home_offers_both_workflows(self):
         _, workspace = build()
-        rows = find(workspace, lambda c: isinstance(c, ft.Container) and c.data in {"Sell 2 Ship", "Other/s"})
-        self.assertEqual([row.data for row in rows], ["Sell 2 Ship", "Other/s"])
+        rows = find(workspace, lambda c: isinstance(c, ft.Container) and c.data in {"Sell 2 Ship", "Other"})
+        self.assertEqual([row.data for row in rows], ["Sell 2 Ship", "Other"])
         self.assertTrue(all(row.on_click for row in rows))
-        self.assertEqual(len(main_ios.CATALOGUE), 37)
+        self.assertEqual(len(CATALOGUE), 38)
 
     def test_adaptive_controls_enabled(self):
         page, _ = build()
@@ -64,12 +95,12 @@ class IOSAppTests(TestCase):
     def test_primary_actions_are_filled_ios_buttons(self):
         _, workspace = build()
         filled = {c.content for c in find(workspace, lambda c: isinstance(c, ft.CupertinoFilledButton))}
-        self.assertEqual(filled, {"Choose CSV or XLSX", "Run analysis"})
+        self.assertEqual(filled, {"Choose file", "Run analysis", "Remove"})
 
     def test_preloaded_key_hides_connect_badge(self):
         for key, visible in (("sk-demo_" + "a" * 40, False), ("", True)):
             with self.subTest(preloaded=bool(key)), TemporaryDirectory() as cache, \
-                    patch.dict("os.environ", {"SRIYA_PROVIDER_API_KEY": key}):
+                    patch.dict("os.environ", {"SRIYA_PROVIDER_API_KEY": key, "SRIYA_UI_SCENE": ""}):
                 page, workspace = build(cache_dir=cache)
                 badge = workspace.controls[0].content.controls[2]
                 self.assertFalse(badge.visible)  # hidden until the key source is known
@@ -100,17 +131,51 @@ class IOSAppTests(TestCase):
             self.assertFalse(saved.exists())
             self.assertEqual(badge.content.controls[1].value, "Connect")
 
-    @skipUnless(os.environ.get("SRIYA_TEST_SHELL") == "1", "requires the bundled shell")
+    def test_home_and_form_text_matches_android(self):
+        android_page, android = build(platform=ft.PagePlatform.ANDROID, module=__import__("main"))
+        _, ios = build()
+        for name in ("Sell 2 Ship", "Other"):
+            with self.subTest(workflow=name):
+                for workspace in (android, ios):
+                    target = find(workspace, lambda c: c.data == name and getattr(c, "on_click", None))[0]
+                    target.on_click(SimpleNamespace(control=target))
+                timeline_a, timeline_i = android.controls[1], ios.controls[1]
+                # Title, subtitle, form heading and field labels are Android's wording.
+                for text_value in shown_text(timeline_a.controls[0]) + [timeline_a.controls[1].value]:
+                    self.assertIn(text_value, shown_text(timeline_i))
+                for label in ("Upload Your File", "CSV or Excel · Up to 50 MB · Fewer than 20,000 rows",
+                              "Choose file", "Try with sample data", "Run analysis"):
+                    self.assertIn(label, shown_text(timeline_a))
+                    self.assertIn(label, shown_text(timeline_i))
+                for workspace in (android, ios):
+                    back = find(workspace, lambda c: getattr(c, "on_click", None)
+                                and getattr(c.on_click, "__name__", "") == "previous")[0]
+                    back.on_click(None)
+
+    @skipUnless(SHELL, "requires the bundled shell")
+    def test_every_result_tab_shows_android_values_and_text(self):
+        frame = delivery_sample()
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "sample.csv"
+            frame.to_csv(path, index=False)
+            runs = {"Sell 2 Ship E4": (run_sell(path, "E4"), "E4"),
+                    "Other lead_time_days": (run_other(path, "lead_time_days", "Decrease"), "C1")}
+        for run_name, (result, code) in runs.items():
+            for tab in TABS:
+                with self.subTest(run=run_name, tab=tab):
+                    android = shown_text(presentation.result_view(tab, result[tab], solution_code=code))
+                    ios = shown_text(presentation_ios.result_view(tab, result[tab], solution_code=code))
+                    self.assertTrue(android)
+                    self.assertEqual(ios, android)
+
+    @skipUnless(SHELL, "requires the bundled shell")
     def test_sell_2_ship_flow_end_to_end(self):
-        """Drive the redesigned screens like a user: workflow, sample data, run, every tab."""
+        """Sell 2 Ship: sample data starts the analysis, as on Android; then open every tab."""
         with patch.dict("os.environ", {"SRIYA_PROVIDER_API_KEY": ""}):
             page, workspace = build()
         sell = find(workspace, lambda c: isinstance(c, ft.Container) and c.data == "Sell 2 Ship")[0]
         sell.on_click(SimpleNamespace(control=sell))
-        labelled(workspace, ft.TextButton, "Try sample data").on_click(None)
-        run = labelled(workspace, ft.CupertinoFilledButton, "Run analysis")
-        self.assertFalse(run.disabled)
-        asyncio.run(run.on_click(None))
+        asyncio.run(labelled(workspace, ft.TextButton, "Try with sample data").on_click(None))
 
         timeline = workspace.controls[1]
         output = timeline.controls[-1]
@@ -124,18 +189,18 @@ class IOSAppTests(TestCase):
                 self.assertEqual(tab.content.color, "#FFFFFF")  # selected style
                 self.assertIsInstance(body.controls[0], ft.Container)
 
-    @skipUnless(os.environ.get("SRIYA_TEST_SHELL") == "1", "requires the bundled shell")
+    @skipUnless(SHELL, "requires the bundled shell")
     def test_other_flow_with_suggestion_chips(self):
-        """Other/s: pick a suggested target chip, then the Increase chip, which runs the analysis."""
+        """Other: pick a suggested target chip, then Increase, which runs the analysis."""
         with patch.dict("os.environ", {"SRIYA_PROVIDER_API_KEY": ""}):
             page, workspace = build()
-        other = find(workspace, lambda c: isinstance(c, ft.Container) and c.data == "Other/s")[0]
+        other = find(workspace, lambda c: isinstance(c, ft.Container) and c.data == "Other")[0]
         other.on_click(SimpleNamespace(control=other))
-        labelled(workspace, ft.TextButton, "Try sample data").on_click(None)
+        asyncio.run(labelled(workspace, ft.TextButton, "Try with sample data").on_click(None))
 
         def chips():
             return find(workspace, lambda c: isinstance(c, ft.Container) and isinstance(c.data, str)
-                        and c.data not in {"Sell 2 Ship", "Other/s"} and c.on_click)
+                        and c.data not in {"Sell 2 Ship", "Other"} and c.on_click)
 
         target_chip = chips()[0]
         target_chip.on_click(SimpleNamespace(control=target_chip))
