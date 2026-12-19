@@ -300,7 +300,9 @@ def main(page: ft.Page):
     stage = ft.Dropdown(label="Choose A Module", options=[ft.DropdownOption(name) for name in stages],
                         expand=True, filled=True, fill_color=FILL, border_radius=12, border_width=0)
     solution = ft.Dropdown(hint_text="Select A Solution", expand=True, filled=True, fill_color=FILL, border_radius=12, border_width=0)
-    solution_field = ft.Column([heading("Solution", 13), solution], spacing=5)
+    # iOS: the dropdown stretches sideways inside a Row; expand inside a Column would
+    # stretch it vertically in the scrolling page and break the layout.
+    solution_field = ft.Column([heading("Solution", 13), ft.Row([solution])], spacing=5)
     form_heading = heading("Add your data", 18)
 
     def set_stage(_=None):

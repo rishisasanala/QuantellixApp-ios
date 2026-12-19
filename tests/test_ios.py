@@ -152,6 +152,24 @@ class IOSAppTests(TestCase):
                                 and getattr(c.on_click, "__name__", "") == "previous")[0]
                     back.on_click(None)
 
+    def assert_layout_scrolls(self, workspace):
+        """In the scrolling page, nothing may expand vertically: Flutter cannot give it a
+        height, and the whole page collapses (seen on the simulator as overlapping text)."""
+        timeline = workspace.controls[1]
+        for column in find(timeline, lambda c: isinstance(c, ft.Column)):
+            for child in column.controls:
+                self.assertFalse(getattr(child, "expand", False),
+                                 f"{type(child).__name__} expands inside a scrolling Column")
+
+    def test_screens_have_a_valid_scrolling_layout(self):
+        for name in ("Sell 2 Ship", "Other"):
+            with self.subTest(workflow=name):
+                _, workspace = build()
+                self.assert_layout_scrolls(workspace)
+                row = find(workspace, lambda c: isinstance(c, ft.Container) and c.data == name)[0]
+                row.on_click(SimpleNamespace(control=row))
+                self.assert_layout_scrolls(workspace)
+
     @skipUnless(SHELL, "requires the bundled shell")
     def test_every_result_tab_shows_android_values_and_text(self):
         frame = delivery_sample()
@@ -182,6 +200,7 @@ class IOSAppTests(TestCase):
         self.assertTrue(output.controls, timeline.controls[-2].value)  # status explains a failure
         tabs = output.controls[1].controls
         self.assertEqual([tab.content.value for tab in tabs], list(TABS))
+        self.assert_layout_scrolls(workspace)
         body = output.controls[-1]
         for index, tab in enumerate(tabs):
             with self.subTest(tab=TABS[index]):
