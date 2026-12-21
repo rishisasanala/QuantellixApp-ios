@@ -257,7 +257,13 @@ def bundle(source: Path, dest: Path) -> None:
             for index, observed, predicted in zip(y_test.index[:50], y_test.iloc[:50], y_pred[:50])
         ],
 """ + anchor)
-    code = code.replace('"r2_score": round(r2, 2),', '"r2_score": round(r2, 2),\n            "held_out_r2": raw_r2,')
+    for metric_line in (
+        '"r2_score": raw_r2 if code == "C1" else round(r2, 2),',
+        '"r2_score": round(r2, 2),',
+    ):
+        if metric_line in code:
+            code = code.replace(metric_line, metric_line + '\n            "held_out_r2": raw_r2,')
+            break
     engine.write_text(adapt_prediction_metrics(adapt_recommendation(code)), encoding="utf-8")
     step4 = output / "agents" / "step4_narration.py"
     code = step4.read_text(encoding="utf-8")
