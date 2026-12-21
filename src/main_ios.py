@@ -70,7 +70,19 @@ def main(page: ft.Page):
     output = ft.Column()
     messages = ft.Column(spacing=8)
     target_step = None
-    target_actions = ft.Column(visible=False, spacing=8)
+    target_actions = ft.Column(visible=False, spacing=10)
+    # iOS: the same searchable target menu as Android, in the grouped-field style.
+    column_menu = ft.Dropdown(
+        label="Target Column", hint_text="Search or select a column",
+        editable=True, enable_filter=True, menu_height=320,
+        expanded_insets=ft.Padding.all(0), leading_icon=ft.Icons.SEARCH,
+        filled=True, fill_color=FILL, border_radius=12, border_width=0,
+    )
+    direction_actions = ft.Row(visible=False, wrap=True, spacing=8, run_spacing=8)
+    target_type = supporting("")
+    target_selector = panel(ft.Column([
+        heading("Choose Your Target", 19), column_menu, target_type, direction_actions,
+    ], spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH))
     report = None
     active_tab = None
 
@@ -120,6 +132,11 @@ def main(page: ft.Page):
         nonlocal target_step
         target_step = None
         target.value = None
+        column_menu.value = None
+        column_menu.text = None
+        column_menu.options = []
+        direction_actions.visible = False
+        target_type.value = ""
         target_actions.controls.clear()
         target_actions.visible = False
         composer.hint_text = "Ask anything about your data"
@@ -129,20 +146,33 @@ def main(page: ft.Page):
         reset_target()
         target_step = "column"
         composer.hint_text = "Type a column name"
-        chat_message("Select the outcome you want to predict. Choose a suggested column or enter its exact name.")
-        buttons = []
-        for item in candidates:
-            name = item["target_col"]
-            task = item.get("task_type")
-            caption = f"{name} · {task.title()}" if task else name
-            buttons.append(choice_chip(caption, name, choose_target))  # iOS
-        target_actions.controls = [ft.Row(buttons, wrap=True, spacing=8, run_spacing=8)]
+        if not candidates:
+            chat_message("The file has no columns with at least two distinct values.")
+            return
+        column_menu.options = [
+            ft.DropdownOption(
+                key=item["target_col"],
+                text=f"{item['target_col']} · {item['task_type'].title()}",
+                content=ft.Row([
+                    ft.Text(item["target_col"], expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                    ft.Container(
+                        bgcolor=ACCENT_SURFACE, padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+                        border_radius=8, content=ft.Text(item["task_type"].title(), size=11, color=ACCENT_INK),
+                    ),
+                ], spacing=8),
+            )
+            for item in candidates
+        ]
+        target_actions.controls = [target_selector]
         target_actions.visible = True
         run.disabled = True
 
     def choose_target(event):
-        set_target(event.control.data)
+        if event.control.value:
+            set_target(event.control.value)
         page.update()
+
+    column_menu.on_select = choose_target
 
     def set_target(name):
         nonlocal target_step
@@ -151,15 +181,16 @@ def main(page: ft.Page):
             return
         profile = target_profile(frame, name)
         target.value = name
-        if profile.get("sample_summary"):
-            chat_message(f"{profile['task_type'].title()} target. {profile['sample_summary']}")
+        column_menu.value = name
+        target_type.value = f"{profile['task_type'].title()} · Choose an optimization goal."
         target_step = "direction"
         composer.hint_text = "Type Increase or Decrease"
         chat_message(f"Set the optimization objective for {name}. Should the analysis find ways to increase or decrease it?")
-        target_actions.controls = [ft.Row([
+        direction_actions.controls = [
             choice_chip(goal, goal, choose_direction)  # iOS
             for goal in ("Increase", "Decrease")
-        ], wrap=True, spacing=8)]
+        ]
+        direction_actions.visible = True
 
     async def choose_direction(event):
         await set_direction(event.control.data)
@@ -363,7 +394,7 @@ def main(page: ft.Page):
         subtitle.visible = True
         is_sell = mode == "Sell 2 Ship"
         subtitle.value = (
-            "Select a module and its solution to begin your analysis."
+            "Choose a business stage below and a solution. Launch interactive SXI analysis and optimize your workflow."
             if is_sell else "Add your data, then choose the outcome you want to understand."
         )
         choices.visible, form.visible, chat_bar.visible = False, True, True
@@ -824,7 +855,7 @@ def main(page: ft.Page):
         ], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
     )
     timeline = ft.Column([ft.Row([back]), title_block, subtitle, choices, form, messages,
-                          ft.Container(content=target_actions, padding=ft.Padding.only(left=36)),
+                          target_actions,
                           progress, status, output],
                          spacing=14, expand=True, scroll=ft.ScrollMode.AUTO)
     workspace = ft.Column([brand, timeline, chat_bar], expand=True, spacing=10)

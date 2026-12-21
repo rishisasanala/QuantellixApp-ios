@@ -211,21 +211,35 @@ class IOSAppTests(TestCase):
                 self.assertIsInstance(body.controls[0], ft.Container)
 
     @skipUnless(SHELL, "requires the bundled shell")
-    def test_other_flow_with_suggestion_chips(self):
-        """Other: pick a suggested target chip, then Increase, which runs the analysis."""
+    def test_other_flow_with_target_menu(self):
+        """Other: the same searchable target menu as Android, then Increase, which runs the analysis."""
+        def open_other(workspace):
+            other = find(workspace, lambda c: c.data == "Other" and getattr(c, "on_click", None))[0]
+            other.on_click(SimpleNamespace(control=other))
+            asyncio.run(labelled(workspace, (ft.TextButton, ft.Button, ft.OutlinedButton),
+                                 "Try with sample data").on_click(None))
+            return find(workspace, lambda c: isinstance(c, ft.Dropdown) and c.label == "Target Column")[0]
+
         with patch.dict("os.environ", {"SRIYA_PROVIDER_API_KEY": ""}):
+            _, android = build(platform=ft.PagePlatform.ANDROID, module=__import__("main"))
             page, workspace = build()
-        other = find(workspace, lambda c: isinstance(c, ft.Container) and c.data == "Other")[0]
-        other.on_click(SimpleNamespace(control=other))
-        asyncio.run(labelled(workspace, ft.TextButton, "Try with sample data").on_click(None))
+        menu_a, menu = open_other(android), open_other(workspace)
+        # Same columns, same order, same "column · Regression/Classification" captions as Android.
+        self.assertTrue(menu.options)
+        self.assertEqual([(o.key, o.text) for o in menu.options], [(o.key, o.text) for o in menu_a.options])
+        self.assertIn("Choose Your Target", shown_text(workspace.controls[1]))
 
-        def chips():
-            return find(workspace, lambda c: isinstance(c, ft.Container) and isinstance(c.data, str)
-                        and c.data not in {"Sell 2 Ship", "Other"} and c.on_click)
+        name = "lead_time_days"
+        for dropdown in (menu_a, menu):
+            dropdown.value = name
+            dropdown.on_select(SimpleNamespace(control=dropdown))
+        caption = next(c for c in find(workspace, lambda c: isinstance(c, ft.Text))
+                       if c.value and c.value.endswith("Choose an optimization goal."))
+        self.assertIn(caption.value, shown_text(android.controls[1]))
+        self.assertEqual(menu.value, name)
 
-        target_chip = chips()[0]
-        target_chip.on_click(SimpleNamespace(control=target_chip))
-        increase = next(c for c in chips() if c.data == "Increase")
+        increase = next(c for c in find(workspace, lambda c: isinstance(c, ft.Container) and c.on_click)
+                        if c.data == "Increase")
         asyncio.run(increase.on_click(SimpleNamespace(control=increase)))
 
         output = workspace.controls[1].controls[-1]
