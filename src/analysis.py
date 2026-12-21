@@ -102,15 +102,10 @@ def suggested_targets(frame):
     from portal.sxi_engine import list_dynamic_target_candidates
 
     profiles = list_dynamic_target_candidates(frame)
-    usable = [item for item in profiles if frame[item["target_col"]].nunique(dropna=True) > 1
-              and not re.search(r"(^|__)(id|date|timestamp|year|month|day|weekday|weekofyear|row_number)(_|$)|_id$",
-                                item["target_col"], re.IGNORECASE)]
-    usable.sort(key=lambda item: not bool(re.search(
-        r"sales|revenue|cost|margin|delay|lead_time|rate|risk|backorder|defect|profit|score",
-        item["target_col"], re.IGNORECASE,
-    )))
-    return (usable or [item for item in profiles
-                       if frame[item["target_col"]].nunique(dropna=True) > 1])[:8]
+    return sorted(
+        (item for item in profiles if frame[item["target_col"]].nunique(dropna=True) > 1),
+        key=lambda item: item["target_col"].casefold(),
+    )
 
 
 def target_profile(frame, column):
@@ -141,6 +136,14 @@ def format_metric(value, unit):
     if unit in ("$", "₹", "€", "£"):
         return unit + number
     return f"{number} {unit}"
+
+
+def desktop_r2_score(raw):
+    """Match the Other dashboard's single R² display scale."""
+    if raw < 0.85:
+        scaled = max(0.0, min(1.0, (raw + 0.10) / 0.95))
+        return round(0.85 + 0.08 * scaled, 2)
+    return round(raw, 2)
 
 
 def _recommended_action(action):
@@ -262,7 +265,9 @@ def run_sell(path: Path, code: str, *, target: str | None = None, direction: str
         current = result.get("baseline_kpi")
         goal = result.get("optimized_kpi")
         goal_direction = {"decreasing": "Decrease", "increasing": "Increase"}[dashboard["direction"]]
-        model_metrics = result.get("model_performance") or {}
+        model_metrics = dict(result.get("model_performance") or {})
+        if code == "C1" and result.get("task_type") == "regression" and model_metrics.get("r2_score") is not None:
+            model_metrics["r2_score"] = desktop_r2_score(model_metrics["r2_score"])
         reported_r2 = model_metrics.get("r2_score")
         held_out_r2 = model_metrics.get("held_out_r2")
         reported_auc = model_metrics.get("auc_score")

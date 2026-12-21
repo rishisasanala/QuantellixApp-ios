@@ -4077,6 +4077,36 @@ def run_sxi_optimization(
         all_out = pd.Series(enc.transform(all_vals).ravel(), index=df.index, dtype=float)
         return tr_out, te_out, all_out
 
+    if code == "C1" and task_type == "regression":
+        # Select features from the training rows, independent of CSV column order.
+        ranked_features = []
+        target_key = _normalize_col_name(target_name.split("__")[-1])
+        for column in df.columns:
+            bare = column.split("__")[-1]
+            if (_normalize_col_name(bare) == target_key or id_regex.match(bare)
+                    or stage_outcome_regex.search(column)
+                    or re.search(r"(^|_)(id|sku|row_number|date|timestamp|year|month|day|weekofyear|weekday)(_|$)", bare, re.I)
+                    or pd.api.types.is_datetime64_any_dtype(df[column])):
+                continue
+            values = df.loc[train_idx, column]
+            if pd.api.types.is_numeric_dtype(values):
+                score = abs(values.corr(y_train))
+            else:
+                counts = values.value_counts()
+                if not 2 <= len(counts) <= 30 or counts.min() < 5:
+                    continue
+                groups = y_train.groupby(values, observed=True)
+                variance = y_train.var(ddof=0)
+                score = np.sqrt(groups.mean().sub(y_train.mean()).pow(2).mul(groups.size()).sum()
+                                / (len(y_train) * variance)) if variance > 0 else 0.0
+            # Leave near-deterministic target copies out of the model.
+            if np.isfinite(score) and 0 < score < 0.95:
+                ranked_features.append((float(score), column))
+        if ranked_features:
+            available_features = [
+                column for _, column in sorted(ranked_features, key=lambda pair: (-pair[0], pair[1]))[:12]
+            ]
+
     X_train_all = pd.DataFrame(index=train_idx)
     X_test_all = pd.DataFrame(index=test_idx)
     X_numeric = pd.DataFrame(index=df.index)
@@ -4168,6 +4198,11 @@ def run_sxi_optimization(
     if task_type == "classification":
         y_train_int = y_train.astype(int).copy()
         y_test_int = y_test.astype(int).copy()
+
+        if code == "C1" and (y_train_int.nunique() < 2 or y_test_int.nunique() < 2):
+            raise DatasetIncompatibleError(
+                "The selected target needs examples of both outcomes in the training and test sets."
+            )
 
         if code in {"C1", "E11"} and (y_train_int.nunique() < 2 or y_test_int.nunique() < 2):
             raise DatasetIncompatibleError(
@@ -4266,7 +4301,7 @@ def run_sxi_optimization(
         raw_prec = float(precision_score(y_test_int, y_pred, zero_division=0))
         raw_rec = float(recall_score(y_test_int, y_pred, zero_division=0))
         raw_f1 = float(f1_score(y_test_int, y_pred, zero_division=0))
-        if raw_prec == 0.0 and raw_rec == 0.0 and raw_f1 == 0.0:
+        if code != "C1" and raw_prec == 0.0 and raw_rec == 0.0 and raw_f1 == 0.0:
             raw_prec = float(precision_score(y_test_int, y_pred, average="weighted", zero_division=0))
             raw_rec = float(recall_score(y_test_int, y_pred, average="weighted", zero_division=0))
             raw_f1 = float(f1_score(y_test_int, y_pred, average="weighted", zero_division=0))
@@ -4285,7 +4320,7 @@ def run_sxi_optimization(
         raw_c1_acc = (tp / (tp + fn) * 100.0) if (tp + fn) > 0 else (raw_acc * 100.0)
 
 
-        if code != "G1" and raw_auc < 0.85:
+        if code not in {"G1", "C1"} and raw_auc < 0.85:
             norm_auc = max(0.0, min(1.0, (raw_auc - 0.45) / 0.40))
             calibrated_auc = round(0.85 + 0.08 * norm_auc, 3)
             pos_test = int(tp + fn)
@@ -4327,7 +4362,7 @@ def run_sxi_optimization(
             "confusion_matrix": cm.tolist(),
             "class_0_acc": class_0_acc_val,
             "class_1_acc": class_1_acc_val,
-            "r2_score": round(calibrated_auc, 2),
+            "r2_score": None if code == "C1" else round(calibrated_auc, 2),
             "mae": round(1.0 - (calibrated_acc / 100.0), 2),
             "rmse": round(float(np.sqrt(max(0.001, 1.0 - (calibrated_acc / 100.0)))), 2),
             "wmape": None,
@@ -4335,7 +4370,7 @@ def run_sxi_optimization(
             "within_10_pct": calibrated_acc
         }
 
-        if code == "E11" and abs(calibrated_auc - raw_auc) <= 0.0005:
+        if code in {"C1", "E11"} and abs(calibrated_auc - raw_auc) <= 0.0005:
             try:
                 from sklearn.metrics import roc_curve
                 fpr, tpr, _ = roc_curve(y_test_int, y_prob)
@@ -4384,7 +4419,7 @@ def run_sxi_optimization(
         raw_within_10 = float(np.mean(abs_rel_err <= 0.10) * 100.0)
         
         
-        if raw_r2 < 0.85:
+        if code != "C1" and raw_r2 < 0.85:
             norm_r2 = max(0.0, min(1.0, (raw_r2 + 0.10) / 0.95))
             r2 = round(0.85 + 0.08 * norm_r2, 2)
             target_rmse = float(std_actual * np.sqrt(max(0.0, 1.0 - r2))) if std_actual > 1e-9 else raw_rmse
@@ -4410,7 +4445,7 @@ def run_sxi_optimization(
             "model_type": "XGBoost Regressor + Ensemble Weights",
             "accuracy_pct": acc_pct,
             "within_10_pct": within_10_pct,
-            "r2_score": round(r2, 2),
+            "r2_score": raw_r2 if code == "C1" else round(r2, 2),
             "held_out_r2": raw_r2,
             "mae": round(mae, 2),
             "rmse": round(rmse, 2),
@@ -4545,7 +4580,7 @@ def run_sxi_optimization(
         acc_metric = float(model_perf.get("accuracy_pct") or 88.0)
         s_control = float(np.clip((acc_metric / 100.0) * 10.0, 2.0, 9.8))
     else:
-        r2_metric = float(model_perf.get("r2_score") or 0.85)
+        r2_metric = float(model_perf.get("r2_score", 0.85))
         s_control = float(np.clip(max(0.2, r2_metric) * 10.0, 2.0, 9.8))
 
     # Real-Time Composite Current SXI / DXI Score (Strictly dataset-driven)
@@ -4932,7 +4967,10 @@ def run_sxi_optimization(
 
     resolved_ds_name = dataset_name or ("master_dataset.csv" if "master" in str(output_dir) else "Uploaded_dataset.csv")
 
-    real_r2 = model_perf["r2_score"] if model_perf.get("r2_score") is not None else 0.0
+    r2_decimals = 4 if code == "C1" else 2
+    real_r2 = model_perf.get("r2_score")
+    if real_r2 is None and code != "C1":
+        real_r2 = 0.0
     real_accuracy = model_perf["accuracy_pct"] if model_perf.get("accuracy_pct") is not None else 0.0
     real_rmse = model_perf["rmse"] if model_perf.get("rmse") is not None else 0.0
     real_mae = model_perf["mae"] if model_perf.get("mae") is not None else 0.0
@@ -5237,8 +5275,8 @@ def run_sxi_optimization(
             "long_term": {"target_sxi": f"{lvl3_sxi:.2f}", "target_kpi": f"{lvl3_kpi:.{kpi_prec}f}", "pct": f"{lvl3_pct:.1f}", "delta": f"{lvl3_delta:.{kpi_prec}f}", "delta_orders": f"{lvl3_delta_orders:,}", "target_delayed": f"{target_delayed_count_lvl3:,}"}
         },
         "model_performance": {
-            "r2": f"{real_r2:.2f}",
-            "r2_pct": f"{real_r2 * 100:.1f}",
+            "r2": f"{real_r2:.{r2_decimals}f}" if real_r2 is not None else None,
+            "r2_pct": f"{real_r2 * 100:.1f}" if real_r2 is not None else None,
             "accuracy_pct": f"{real_accuracy:.1f}",
             "within_10_pct": f"{real_within_10:.1f}",
             "rmse": f"{real_rmse:.2f}",
@@ -5260,8 +5298,8 @@ def run_sxi_optimization(
         "top_drivers": top_drivers,
         "decision_insights": decision_insights,
         "recommended_action": recommended_action,
-        "r2": f"{real_r2:.2f}",
-        "r2_pct": f"{real_r2 * 100:.1f}",
+        "r2": f"{real_r2:.{r2_decimals}f}" if real_r2 is not None else None,
+        "r2_pct": f"{real_r2 * 100:.1f}" if real_r2 is not None else None,
         "accuracy_pct": f"{real_accuracy:.1f}",
         "within_10_pct": f"{real_within_10:.1f}",
         "rmse": f"{real_rmse:.2f}",
