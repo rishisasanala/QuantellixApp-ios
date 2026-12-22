@@ -213,7 +213,7 @@ def chart_view(png, title):
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS, border=ft.Border.all(1, SEPARATOR), padding=8,
             content=ft.Image(src=image_bytes, height=230, fit=ft.BoxFit.CONTAIN, semantics_label=title),
         ),
-        ft.TextButton("Open zoomable chart", icon=ft.Icons.ZOOM_OUT_MAP_ROUNDED, on_click=open_chart,
+        ft.TextButton("Open zoomable chart", icon=ft.Icons.OPEN_IN_FULL, on_click=open_chart,
                       style=BRAND_BUTTON),
     ], spacing=4)
 
@@ -368,7 +368,7 @@ def result_view(tab, payload, *, solution_code=None):
     elif tab == "Improve":
         recommendation = payload.get("recommended_action")
         controls = [ft.Row([
-            icon_tile(ft.Icons.BOLT_ROUNDED, color, 40),
+            icon_tile(ft.Icons.BOLT_OUTLINED, color, 40),
             heading("Recommended Action", 18),
         ], spacing=12)]
         if payload.get("generation_source") == "openai":

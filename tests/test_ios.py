@@ -3,9 +3,11 @@
 They check the iOS workflows end to end and that every result tab shows the
 same values and text as the Android app.
 """
+import ast
 import asyncio
 import dataclasses
 import os
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -245,3 +247,38 @@ class IOSAppTests(TestCase):
         output = workspace.controls[1].controls[-1]
         self.assertTrue(output.controls, workspace.controls[1].controls[-2].value)
         self.assertEqual([t.content.value for t in output.controls[1].controls], list(TABS))
+
+
+class SameWordingAndIconsAsAndroidTests(TestCase):
+    """Every English string and icon in the Android files is also used by the iOS files."""
+
+    SRC = Path(__file__).resolve().parents[1] / "src"
+
+    def read(self, name):
+        return (self.SRC / name).read_text(encoding="utf-8")
+
+    def test_icons(self):
+        for android, ios in (("main.py", "main_ios.py"), ("presentation.py", "presentation_ios.py")):
+            used = set(re.findall(r"ft\.Icons\.\w+", self.read(ios)))
+            if android == "presentation.py":
+                used |= set(re.findall(r"ft\.Icons\.\w+", self.read("main_ios.py")))
+            missing = set(re.findall(r"ft\.Icons\.\w+", self.read(android))) - used
+            self.assertFalse(missing, f"{android} icons missing from iOS")
+
+    def test_text(self):
+        def strings(name):
+            out = set()
+            for node in ast.walk(ast.parse(self.read(name))):
+                if isinstance(node, ast.JoinedStr):
+                    value = "".join(v.value if isinstance(v, ast.Constant) else "{}" for v in node.values)
+                elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                    value = node.value
+                else:
+                    continue
+                if " " in value.strip() and re.search(r"[A-Za-z]{3}", value) and "\n" not in value:
+                    out.add(value.strip())
+            return out
+
+        # presentation_ios.py imports TAB_DESCRIPTIONS and label() from presentation.py itself.
+        missing = strings("main.py") - strings("main_ios.py")
+        self.assertFalse(missing, "Android text missing from main_ios.py")

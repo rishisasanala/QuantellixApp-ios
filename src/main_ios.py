@@ -530,10 +530,9 @@ def main(page: ft.Page):
         async def export_csv(_):
             await save_export("sriya-master-dataset.csv", csv_path.read_bytes)
 
-        csv_button = ios_button("Export master dataset", icon=ft.Icons.DOWNLOAD_ROUNDED,
-                                on_click=export_csv, light=True)
-        exports.controls = [csv_button, ios_button("Export as PDF", icon=ft.Icons.PICTURE_AS_PDF_OUTLINED,
-                                                   on_click=export_pdf)]
+        # Same as Android: the export buttons have no icons.
+        csv_button = ios_button("Export master dataset", on_click=export_csv, light=True)
+        exports.controls = [csv_button, ios_button("Export as PDF", on_click=export_pdf)]
 
         # iOS: horizontally scrolling segmented tabs, like the Apple Health app.
         def style_tab(button, selected):
@@ -719,7 +718,7 @@ def main(page: ft.Page):
             content=ft.Row([
                 icon_tile(icon, color, 40),
                 ft.Column([heading(name, 17), footnote(description)], spacing=2, expand=True),
-                ft.Icon(ft.Icons.CHEVRON_RIGHT_ROUNDED, color="#C7C7CC"),
+                ft.Icon(ft.Icons.ARROW_FORWARD_ROUNDED, color=ACCENT, size=20),  # Android's icon
             ], spacing=14),
         )
 
@@ -757,10 +756,10 @@ def main(page: ft.Page):
         section_header("Workflows"),
         card(ft.Column([
             workflow_row("Sell 2 Ship", "Select a catalogue solution to analyze demand and supply chain operations.",
-                         ft.Icons.LOCAL_SHIPPING_ROUNDED, "#FF9500"),
+                         ft.Icons.LOCAL_SHIPPING_OUTLINED, "#FF9500"),
             ft.Container(height=1, bgcolor=SEPARATOR, margin=ft.Margin.only(left=70)),
             workflow_row("Other", "Select a custom target to analyse your dataset.",
-                         ft.Icons.INSIGHTS_ROUNDED, ACCENT),
+                         ft.Icons.INSIGHTS_OUTLINED, ACCENT),
         ], spacing=0), padding=0),
     ], spacing=8)
     # iOS: back link above the large title, filled iOS buttons.
@@ -768,18 +767,17 @@ def main(page: ft.Page):
         visible=False, on_click=previous, border_radius=10, ink=True,
         padding=ft.Padding.only(right=8, top=2, bottom=2),
         content=ft.Row([
-            ft.Icon(ft.Icons.CHEVRON_LEFT_ROUNDED, color=ACCENT, size=26),
+            ft.Icon(ft.Icons.ARROW_BACK, color=ACCENT, size=22),
             text("Back", size=17, color=ACCENT),
-        ], spacing=0, tight=True),
+        ], spacing=6, tight=True),
     )
-    choose = ios_button("Choose file", icon=ft.Icons.UPLOAD_FILE_ROUNDED, on_click=pick_file)
-    sample = ft.TextButton("Try with sample data", icon=ft.Icons.SCIENCE_OUTLINED, on_click=load_sample,
-                           style=BRAND_BUTTON)
+    choose = ios_button("Choose file", icon=ft.Icons.FOLDER_OPEN, on_click=pick_file)
+    sample = ft.TextButton("Try with sample data", on_click=load_sample, style=BRAND_BUTTON)
     run = ios_button("Run analysis", icon=ft.Icons.PLAY_ARROW_ROUNDED, on_click=analyze, disabled=True)
     run.expand = choose.expand = True
     file_title = heading("Upload Your File", 17)
     file_caption = supporting("CSV or Excel · Up to 50 MB · Fewer than 20,000 rows")
-    file_icon = ft.Icon(ft.Icons.UPLOAD_FILE_ROUNDED, size=24, color=PRIMARY)
+    file_icon = ft.Icon(ft.Icons.CLOUD_UPLOAD_OUTLINED, size=24, color=PRIMARY)
 
     remove = ios_button("Remove", icon=ft.Icons.DELETE_OUTLINE, on_click=clear_dataset, light=True,
                         visible=False)
@@ -787,7 +785,7 @@ def main(page: ft.Page):
     def show_dataset(name=None, rows=None):
         file_title.value = name or "Upload Your File"
         file_caption.value = f"{rows:,} rows · Ready" if name else "CSV or Excel · Up to 50 MB · Fewer than 20,000 rows"
-        file_icon.icon = ft.Icons.CHECK_CIRCLE_ROUNDED if name else ft.Icons.UPLOAD_FILE_ROUNDED  # iOS
+        file_icon.icon = ft.Icons.TASK_ALT if name else ft.Icons.CLOUD_UPLOAD_OUTLINED
         file_icon.color = GREEN if name else PRIMARY
         choose.visible = sample.visible = not name
         remove.visible = bool(name)
@@ -817,9 +815,13 @@ def main(page: ft.Page):
     brand = ft.Container(
         padding=ft.Padding.only(left=4, right=0, top=2, bottom=2),
         content=ft.Row([
-            ft.Container(
-                width=32, height=32, border_radius=9, gradient=GRADIENT, alignment=ft.Alignment.CENTER,
-                content=ft.Icon(ft.Icons.AUTO_AWESOME, color="#FFFFFF", size=18),
+            ft.Container(  # Android's logo image and VoiceOver label
+                width=32, height=32, border_radius=9, clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                content=ft.Image(
+                    src=(Path(__file__).parent / "assets" / "icon.png").read_bytes(),
+                    width=32, height=32, fit=ft.BoxFit.COVER,
+                    semantics_label="SriyaAI analytics icon",
+                ),
             ),
             ft.Column([
                 text("SriyaAI", size=17, weight=ft.FontWeight.BOLD),
@@ -834,7 +836,7 @@ def main(page: ft.Page):
     attach = ft.Container(
         width=40, height=40, border_radius=20, bgcolor=FILL, alignment=ft.Alignment.CENTER,
         tooltip="Attach CSV or XLSX", on_click=pick_file, ink=True,
-        content=ft.Icon(ft.Icons.ADD_ROUNDED, color=ACCENT, size=24),
+        content=ft.Icon(ft.Icons.ATTACH_FILE, color=ACCENT, size=22),
     )
     chat_bar = ft.Container(
         visible=False, padding=ft.Padding.only(top=4),
@@ -848,7 +850,7 @@ def main(page: ft.Page):
                     ft.Container(
                         width=34, height=34, border_radius=17, gradient=GRADIENT,
                         alignment=ft.Alignment.CENTER, tooltip="Send", on_click=submit, ink=True,
-                        content=ft.Icon(ft.Icons.ARROW_UPWARD_ROUNDED, color="#FFFFFF", size=20),
+                        content=ft.Icon(ft.Icons.SEND_ROUNDED, color="#FFFFFF", size=17),
                     ),
                 ], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
             ),
