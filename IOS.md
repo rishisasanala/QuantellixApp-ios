@@ -20,6 +20,7 @@ git diff --no-index src/main.py src/main_ios.py
 
 - **Its own design ("Aurora"):** follows Apple's Human Interface Guidelines. Large titles, a gradient hero card, workflows as an inset grouped list (like iOS Settings), iMessage-style chat with suggestion chips, a scrolling segmented tab strip, metric tiles and feature bars in the results, iOS-style filled buttons and haptics. The workflows and analysis are the same as on Android.
 - **Provider key:** handled exactly like Android, in the background with no key screen. The app reads `SRIYA_PROVIDER_API_KEY` or a key built into the app (`assets/provider-key.txt`, see *Demo build* below). Without a key, the analysis still runs; only the AI-written parts (Agentic Summary narration and chat answers) are off.
+- **XGBoost, as on Android:** Android ships XGBoost 3.1.2, and the Decision Tree driver weights depend on it. `tools/build_ios.sh simulator` builds the same version for the iOS Simulator (a few minutes, once; it needs `cmake`, e.g. `brew install cmake`, and it is cached in `.cache/`), then `tools/package_ios_xgboost.py` stages it in `src/xgboost` for the build only. A real-iPhone build (`ipa`) cannot load it and uses scikit-learn's GradientBoosting instead, so its Decision Tree percentages differ slightly. `SKIP_XGBOOST=1` builds without it.
 - **Same workflows, values and text as Android:** `main_ios.py` keeps Android's workflow code line for line, and `tests/test_ios.py` checks that every result tab shows exactly the same values and text as the Android views for the same analysis.
 
 ## Build paths

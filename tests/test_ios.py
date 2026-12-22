@@ -169,7 +169,7 @@ class IOSAppTests(TestCase):
 
     @skipUnless(SHELL, "requires the bundled shell")
     def test_sell_2_ship_flow_end_to_end(self):
-        """Sell 2 Ship: sample data starts the analysis, as on Android; then open every tab."""
+        """Sell 2 Ship, as on Android: sample data, then module, solution and Run; then every tab."""
         with patch.dict("os.environ", {"SRIYA_PROVIDER_API_KEY": ""}):
             page, workspace = build()
         sell = find(workspace, lambda c: isinstance(c, ft.Container) and c.data == "Sell 2 Ship")[0]
@@ -178,6 +178,21 @@ class IOSAppTests(TestCase):
 
         timeline = workspace.controls[1]
         output = timeline.controls[-1]
+        self.assertFalse(output.controls)  # sample data no longer starts the analysis
+        run = labelled(workspace, ft.CupertinoFilledButton, "Run analysis")
+        self.assertTrue(run.disabled)  # no solution chosen yet
+        stage = find(workspace, lambda c: isinstance(c, ft.Dropdown) and c.label == "Choose A Module")[0]
+        stage.value = next(row["category_label"] for row in CATALOGUE if row["badge"] == "E4")
+        stage.on_select(SimpleNamespace(control=stage))
+        solution = find(workspace, lambda c: isinstance(c, ft.Dropdown) and c.hint_text == "Select A Solution")[0]
+        solution.value = "E4"
+        solution.on_select(SimpleNamespace(control=solution))
+        self.assertFalse(run.disabled)
+        asyncio.run(run.on_click(None))
+        shown = shown_text(timeline)
+        for done in ("Data Cleaning is Completed", "E4(Reduce Delivery Lead Time) is Completed",
+                     "Agentic Summary is Completed"):
+            self.assertIn(done, shown)
         self.assertTrue(output.controls, timeline.controls[-2].value)  # status explains a failure
         tabs = output.controls[1].controls
         self.assertEqual([tab.content.value for tab in tabs], list(TABS))

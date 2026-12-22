@@ -48,6 +48,13 @@ jobs:
           path: ~/flutter
           key: flutter-${{ runner.os }}-${{ runner.arch }}-flet-1.1.4
 
+      # XGBoost 3.1.2 built for the iOS Simulator by tools/build_ios.sh (as on Android).
+      - name: Cache XGBoost for the iOS Simulator
+        uses: actions/cache@v4
+        with:
+          path: .cache
+          key: xgboost-ios-sim-${{ runner.arch }}-3.1.2
+
       - name: Install dependencies from pyproject.toml
         run: |
           python -m pip install --upgrade pip
@@ -85,6 +92,9 @@ jobs:
           APP="$(find build/ios-simulator -maxdepth 2 -name '*.app' -type d | head -1)"
           test -n "$APP" || { echo "No .app found"; ls -R build | head -50; exit 1; }
           echo "app=$APP" >> "$GITHUB_OUTPUT"
+          echo "XGBoost in the app:"
+          find "$APP" -iname '*xgboost*' | head -5
+          find "$APP" -name '*.zip' -exec sh -c 'unzip -l "$1" | grep -i "libxgboost"' _ {} \; || true
           # ditto keeps the executable bit, which a plain artifact upload would lose.
           ditto -c -k --keepParent "$APP" SriyaAi-simulator.zip
 
@@ -126,6 +136,9 @@ jobs:
                 echo "----- results scene log -----"; cat screenshots/results-log.txt
                 grep -q "RESULT: ok" screenshots/results-log.txt \
                   || echo "::error::The analysis did not finish on the simulator. See results-log.txt in the screenshots artifact."
+                # Android uses XGBoost 3.1.2; the Decision Tree only matches Android with it.
+                grep -q "XGBOOST: 3.1.2" screenshots/results-log.txt \
+                  || echo "::error::The app did not use XGBoost 3.1.2, so the Decision Tree will differ from Android. See results-log.txt."
               else
                 echo "::warning::The app wrote no scene log."
               fi

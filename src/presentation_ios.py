@@ -248,7 +248,8 @@ def agent_console(payload, solution_code=None):
     steps = (
         ("Deep Search", "Operational Anomaly Audit", ft.Icons.SEARCH, BLUE),
         ("Interpret", "Root-Cause Decomposition", ft.Icons.INSIGHTS_OUTLINED, ORANGE),
-        ("Reason", "Cross-Department Causal Impact", ft.Icons.ACCOUNT_TREE_OUTLINED, GREEN),
+        *([("Reason", "Cross-Department Causal Impact", ft.Icons.ACCOUNT_TREE_OUTLINED, GREEN)]
+          if solution_code != "C1" else []),
         ("Explore", "Prioritized Remediation Scenarios", ft.Icons.EXPLORE_OUTLINED, PINK),
     )
     hero = ft.Container(
@@ -264,9 +265,6 @@ def agent_console(payload, solution_code=None):
     cards = []
     for index, (title, section, icon, color) in enumerate(steps, 1):
         findings = payload.get(title)
-        lead = findings.get("Overview") if isinstance(findings, dict) else None
-        detail = ({key: value for key, value in findings.items() if key != "Overview" and value}
-                  if isinstance(findings, dict) else findings)
         if title == "Deep Search":
             scope = f" in Solution {solution_code}" if solution_code else ""
             audit_labels = (
@@ -310,7 +308,19 @@ def agent_console(payload, solution_code=None):
                 for name, entries in (findings or {}).items() if entries
             ]
         else:
-            body = [details(detail)] if detail else []
+            body = [
+                report_tile(name, subtitle=supporting(scalar(scenario.get("Title"))), controls=[
+                    *[supporting(scalar(scenario[key])) for key in ("Horizon",) if scenario.get(key)],
+                    *([heading("Owner", 13), ft.Text(scalar(scenario["Owner"]), selectable=True)]
+                      if scenario.get("Owner") else []),
+                    *[ft.Text(f"• {scalar(step)}", selectable=True) for step in (scenario.get("Steps") or [])],
+                    *([heading("Trade-Off Evaluation", 13), *[
+                        ft.Text(f"{label}: {scalar(value)}", selectable=True)
+                        for label, value in scenario["Trade-Off Evaluation"].items()
+                    ]] if scenario.get("Trade-Off Evaluation") else []),
+                ])
+                for name, scenario in sorted((findings or {}).items())
+            ]
         cards.append(card(ft.Column([
             ft.Row([
                 icon_tile(icon, color, 38),
@@ -319,12 +329,17 @@ def agent_console(payload, solution_code=None):
                     heading(section, 16),
                 ], spacing=2, expand=True),
             ], spacing=12, vertical_alignment=ft.CrossAxisAlignment.START),
-            *([supporting(scalar(lead))] if lead else []),
+            *([supporting("Get three prioritized action plans (L1 - L3) to fix the issue, each showing the owner, concrete steps, and trade-offs in recovery, effort, and timeline.")]
+              if title == "Explore" else []),
             *(body or [supporting("The dataset did not provide enough evidence for this section.")]),
         ], spacing=12, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)))
     return ft.Column([
         hero,
-        supporting("Autonomous cross-department investigation uncovering operational bottlenecks, net revenue at risk, and validated recovery playbooks."),
+        supporting(
+            "Autonomously uncovering operational bottlenecks, net revenue at risk, and validated recovery playbooks"
+            if solution_code == "C1" else
+            "Autonomous cross-department investigation uncovering operational bottlenecks, net revenue at risk, and validated recovery playbooks."
+        ),
         *cards,
     ], spacing=12)
 
@@ -359,7 +374,8 @@ def result_view(tab, payload, *, solution_code=None):
                     f"{node['name']} · {node['importance']}",
                     size=16,
                     controls=[
-                        *([ft.Text(scalar(node["insight"]), text_align=ft.TextAlign.LEFT, selectable=True),
+                        *([heading("Insight", 13),
+                           ft.Text(scalar(node["insight"]), text_align=ft.TextAlign.LEFT, selectable=True),
                            ft.Container(height=8)] if node.get("insight") else []),
                         heading("Recommendation", 13),
                         ft.Text(scalar(node["recommendation"]), text_align=ft.TextAlign.LEFT, selectable=True),
@@ -416,8 +432,6 @@ def result_view(tab, payload, *, solution_code=None):
             summary["R² score"] = f"{score:.2f}" if math.isfinite(score) else None
         if summary:
             controls.append(metric_grid(summary, color))
-            if payload.get("desktop_calibrated"):
-                controls.append(supporting("These values use the Sell 2 Ship desktop reporting adjustment."))
         else:
             controls.append(supporting("Prediction metrics are unavailable for this run."))
     elif tab in {"EDA", "Score"} and isinstance(payload, dict):
@@ -425,7 +439,9 @@ def result_view(tab, payload, *, solution_code=None):
             controls = [_header(tab, title="Model Performance Metrics")]
         metrics = {key: value for key, value in payload.items()
                    if not isinstance(value, (dict, list, tuple))}
-        nested = {key: value for key, value in payload.items() if key not in metrics and key != "charts"}
+        nested = {key: value for key, value in payload.items()
+                  if key not in metrics and key not in {"charts", "deep_insights"}}
+        insights = payload.get("deep_insights") or []
         charts = payload.get("charts") or []
         if metrics:
             controls.append(metric_grid(metrics, color))
@@ -441,6 +457,20 @@ def result_view(tab, payload, *, solution_code=None):
             ], spacing=0), padding=6))
         if nested:
             controls.append(card(details(nested), padding=6))
+        if insights:
+            controls.append(heading("Deep Insights", 18))
+            controls.extend(
+                card(report_tile(
+                    f"Insight {index} · {insight['badge']}" if insight.get("badge") else f"Insight {index}",
+                    subtitle=supporting(scalar(insight["headline"])) if insight.get("headline") else None,
+                    controls=[
+                        *([ft.Text(scalar(insight["detail"]), selectable=True)] if insight.get("detail") else []),
+                        *([heading("Why It Matters", 13), ft.Text(scalar(insight["impact"]), selectable=True)]
+                          if insight.get("impact") else []),
+                    ],
+                ), padding=8)
+                for index, insight in enumerate(insights, 1)
+            )
     else:
         controls.append(card(details(payload), padding=6))
     return ft.Container(content=ft.Column(controls, spacing=14))

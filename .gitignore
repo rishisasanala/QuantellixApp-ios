@@ -170,3 +170,6 @@ provider-key.txt
 
 # XGBoost staged by tools/package_android_xgboost.py
 /src/xgboost/
+
+# XGBoost built for the iOS Simulator by tools/build_ios.sh
+/.cache/

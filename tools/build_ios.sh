@@ -36,13 +36,15 @@ fi
 # Anyone who has the built app can extract the key. Use a separate key with a
 # spending limit, keep the build private, and revoke the key after the demo.
 KEY_FILE="$ROOT/src/assets/provider-key.txt"
+CLEANUP=":"
 if [[ -n "${SRIYA_DEMO_KEY:-}" ]]; then
   if [[ -f "$KEY_FILE" ]]; then
     echo "$KEY_FILE already exists. Remove it before a demo build." >&2
     exit 1
   fi
   echo "Demo build: the provider key is built into the app." >&2
-  trap 'rm -f "$KEY_FILE"' EXIT
+  CLEANUP='rm -f "$KEY_FILE"'
+  trap "$CLEANUP" EXIT
   ( umask 077; printf '%s' "$SRIYA_DEMO_KEY" > "$KEY_FILE" )
 elif [[ -f "$KEY_FILE" && "${ALLOW_BUNDLED_KEY:-0}" != "1" ]]; then
   echo "$KEY_FILE would be shipped inside the app. Remove it, use SRIYA_DEMO_KEY, or set ALLOW_BUNDLED_KEY=1." >&2
@@ -56,6 +58,35 @@ else
   echo "Note: $SHELL_DIR not found, using the checked-in src/shell_runtime." >&2
 fi
 SRIYA_TEST_SHELL=1 PYTHONPATH=src "$PYTHON" -B -m unittest discover -s tests
+
+# XGBoost, as on Android (tools/package_android_xgboost.py). Without it the engine
+# uses scikit-learn's GradientBoosting and the Decision Tree driver weights differ
+# from Android. Built once for the iOS Simulator, then reused (XGBOOST_IOS_DIR).
+# A real-iPhone build (ipa) cannot load a library from the app's data folder, so
+# it keeps the fallback. Set SKIP_XGBOOST=1 to build without it.
+XGB_VERSION=3.1.2
+XGB_DIR="${XGBOOST_IOS_DIR:-$ROOT/.cache/xgboost-ios-$XGB_VERSION-$(uname -m)}"
+if [[ "$TARGET" == simulator && "${SKIP_XGBOOST:-0}" != 1 ]]; then
+  if [[ -e "$ROOT/src/xgboost" ]]; then
+    echo "$ROOT/src/xgboost exists (an Android XGBoost staging?). Remove it before an iOS build." >&2
+    exit 1
+  fi
+  if [[ ! -f "$XGB_DIR/lib/libxgboost.dylib" ]]; then
+    command -v cmake >/dev/null || { echo "cmake is needed to build XGBoost: brew install cmake (or SKIP_XGBOOST=1)." >&2; exit 1; }
+    echo "Building XGBoost $XGB_VERSION for the iOS Simulator ($(uname -m)). This takes a few minutes once." >&2
+    rm -rf "$XGB_DIR"
+    git clone --quiet --depth 1 --branch "v$XGB_VERSION" --recurse-submodules --shallow-submodules \
+      https://github.com/dmlc/xgboost.git "$XGB_DIR"
+    cmake -S "$XGB_DIR" -B "$XGB_DIR/build-ios" -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator \
+      -DCMAKE_OSX_ARCHITECTURES="$(uname -m)" -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+      -DUSE_OPENMP=OFF
+    cmake --build "$XGB_DIR/build-ios" --target xgboost -j "$(sysctl -n hw.ncpu)"
+  fi
+  # Staged only for flet build, then removed (src/xgboost is git-ignored).
+  trap "$CLEANUP; rm -rf \"\$ROOT/src/xgboost\"" EXIT
+  "$PYTHON" tools/package_ios_xgboost.py "$XGB_DIR"
+fi
 
 COMMON=(
   --yes            # install Flutter and other build tools without asking
