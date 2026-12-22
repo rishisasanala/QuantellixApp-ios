@@ -7,6 +7,7 @@ differs. It follows Apple's Human Interface Guidelines: grouped backgrounds,
 inset cards, large titles, SF-style type sizes and system colors.
 """
 from base64 import b64decode
+import math
 
 import flet as ft
 
@@ -410,6 +411,9 @@ def result_view(tab, payload, *, solution_code=None):
         formatted_errors = payload.get("formatted_errors", {})
         summary = {title: formatted_errors.get(title, metrics[key])
                    for title, key in fields if metrics.get(key) is not None}
+        if "R² score" in summary:
+            score = float(summary["R² score"])
+            summary["R² score"] = f"{score:.2f}" if math.isfinite(score) else None
         if summary:
             controls.append(metric_grid(summary, color))
             if payload.get("desktop_calibrated"):
