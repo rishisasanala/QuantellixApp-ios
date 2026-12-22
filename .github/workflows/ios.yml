@@ -8,6 +8,14 @@ on:
     branches: [main, ios-app, mac-version]
   pull_request:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: >-
+          Mac to build on. If GitHub has no free Apple-chip Mac ("job was not acquired
+          by Runner"), pick macos-15-intel: it uses a separate pool of Intel Macs.
+        type: choice
+        default: macos-15
+        options: [macos-15, macos-26, macos-15-intel]
 
 permissions:
   contents: read
@@ -18,7 +26,8 @@ concurrency:
 
 jobs:
   simulator:
-    runs-on: macos-15
+    # Push and pull-request builds use macos-15. "Run workflow" can pick another Mac.
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 75
     env:
       BUNDLE_ID: com.sriyaai.app
@@ -37,7 +46,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/flutter
-          key: flutter-${{ runner.os }}-flet-1.1.4
+          key: flutter-${{ runner.os }}-${{ runner.arch }}-flet-1.1.4
 
       - name: Install dependencies from pyproject.toml
         run: |
