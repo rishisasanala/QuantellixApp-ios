@@ -1142,6 +1142,146 @@ UNIVERSAL_LIFECYCLE_STAGE: Dict[str, int] = {
 }
 
 
+def _custom_target_column_associations(
+    master_df: Optional[pd.DataFrame],
+    target: Optional[pd.Series],
+    target_col: Optional[str],
+    correlation_threshold: float,
+) -> Tuple[List[Dict[str, Any]], int]:
+    if master_df is None or master_df.empty or target is None or not target_col:
+        return [], 0
+
+    from scipy import stats
+
+    associations = []
+    tested_count = 0
+    group_tokens = ("department", "division", "region", "businessunit", "team")
+    id_tokens = ("uuid", "identifier", "orderid", "customerid", "transactionid", "trackingid")
+    date_tokens = ("date", "timestamp", "datetime")
+
+    for column in master_df.columns:
+        if column == target_col or str(column).startswith("_sxi_"):
+            continue
+        normalized = normalize_feature_name(column)
+        is_group_column = any(token in normalized for token in group_tokens)
+        if not is_group_column and any(token in normalized for token in id_tokens):
+            continue
+        if any(token in normalized for token in date_tokens):
+            continue
+
+        raw = master_df[column]
+        if pd.api.types.is_datetime64_any_dtype(raw):
+            continue
+
+        if pd.api.types.is_numeric_dtype(raw) and not is_group_column:
+            values = pd.to_numeric(raw, errors="coerce").replace([np.inf, -np.inf], np.nan)
+            valid = target.notna() & values.notna()
+            x = values.loc[valid].astype(float)
+            y = target.loc[valid].astype(float)
+            if len(x) < 10 or x.nunique(dropna=True) < 2 or y.nunique(dropna=True) < 2:
+                continue
+            tested_count += 1
+            try:
+                r_value, p_value = stats.pearsonr(x, y)
+                rho_value, _ = stats.spearmanr(x, y)
+            except (ValueError, FloatingPointError):
+                continue
+            effect = abs(float(r_value))
+            if not np.isfinite(p_value) or not np.isfinite(effect):
+                continue
+            if effect < correlation_threshold or p_value >= 0.05:
+                continue
+            direction_text = "higher" if r_value > 0 else "lower"
+            col_display = html.escape(str(column))
+            target_display = html.escape(str(target_col))
+            detail = (
+                f"Across {len(x):,} aligned rows, Pearson r={r_value:+.3f}, "
+                f"Spearman rho={rho_value:+.3f}, p={p_value:.4g}. "
+                f"Higher {col_display} values were associated with {direction_text} "
+                f"{target_display} values. Association does not establish causation."
+            )
+            associations.append({
+                "code": "COLUMN",
+                "dashboard_code": "COLUMN",
+                "dashboard_name": str(column),
+                "score": round(min(99.0, max(10.0, effect * 100.0)), 1),
+                "correlation_r": float(r_value),
+                "correlation_p": float(p_value),
+                "correlation_rho": float(rho_value) if np.isfinite(rho_value) else None,
+                "is_nonlinear": bool(np.isfinite(rho_value) and abs(float(rho_value) - float(r_value)) >= 0.035),
+                "nonlinear_badge": "Monotonic pattern differs from linear correlation",
+                "lead_time_days": 0,
+                "lead_time_badge": "",
+                "correlation_display": f"r={float(r_value):+.3f}",
+                "matched_feature": str(column),
+                "cohort_shift_note": "",
+                "heading": f"{col_display} is associated with {target_display}",
+                "detail": detail,
+                "verified": True,
+            })
+            continue
+
+        categories = raw.astype("string").str.strip()
+        valid = target.notna() & categories.notna() & categories.ne("")
+        frame = pd.DataFrame({
+            "category": categories.loc[valid],
+            "target": target.loc[valid].astype(float),
+        })
+        counts = frame["category"].value_counts()
+        counts = counts[counts >= 3]
+        if len(frame) < 10 or len(counts) < 2 or len(counts) > 100:
+            continue
+        frame = frame[frame["category"].isin(counts.index)]
+        groups = [part["target"].to_numpy() for _, part in frame.groupby("category", observed=True)]
+        if len(groups) < 2 or frame["target"].nunique(dropna=True) < 2:
+            continue
+        tested_count += 1
+        try:
+            statistic, p_value = stats.kruskal(*groups)
+        except (ValueError, FloatingPointError):
+            continue
+        if not np.isfinite(statistic) or not np.isfinite(p_value):
+            continue
+        effect = float(np.sqrt(max(0.0, statistic) / max(1, len(frame) - 1)))
+        if effect < correlation_threshold or p_value >= 0.05:
+            continue
+
+        category_means = frame.groupby("category", observed=True)["target"].mean().sort_values()
+        low_group, high_group = str(category_means.index[0]), str(category_means.index[-1])
+        col_display = html.escape(str(column))
+        target_display = html.escape(str(target_col))
+        low_display = html.escape(low_group)
+        high_display = html.escape(high_group)
+        detail = (
+            f"Across {len(frame):,} aligned rows, target values differed across "
+            f"{len(groups)} {col_display} groups (Kruskal-Wallis p={p_value:.4g}, "
+            f"epsilon-squared={effect ** 2:.3f}). The lowest and highest group means were "
+            f"{low_display} and {high_display}. This is an association, not a causal effect."
+        )
+        associations.append({
+            "code": "COLUMN",
+            "dashboard_code": "COLUMN",
+            "dashboard_name": str(column),
+            "score": round(min(99.0, max(10.0, effect * 100.0)), 1),
+            "correlation_r": effect,
+            "correlation_p": float(p_value),
+            "correlation_rho": None,
+            "is_nonlinear": False,
+            "nonlinear_badge": "",
+            "lead_time_days": 0,
+            "lead_time_badge": "",
+            "correlation_display": f"epsilon-squared={effect ** 2:.3f}",
+            "matched_feature": str(column),
+            "cohort_shift_note": "",
+            "heading": f"{col_display} groups differ for {target_display}",
+            "detail": detail,
+            "verified": True,
+        })
+
+    associations.sort(key=lambda item: item["score"], reverse=True)
+    return associations, tested_count
+
+
 def _discover_empirical_causal_propagation(
     code: str,
     master_df: Optional[pd.DataFrame],
@@ -1157,6 +1297,7 @@ def _discover_empirical_causal_propagation(
     cohort_adj: str = "breached",
     baseline_adj: str = "on-target",
     step2_top_driver: Optional[str] = None,
+    custom_target_meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     100% Data-Driven & Mathematically Discovered Causal Propagation Engine.
@@ -1171,7 +1312,11 @@ def _discover_empirical_causal_propagation(
     - If 1, 2, or none qualify, it shows exactly that many. Nothing is hardcoded or forcefully added.
     """
     focal_code = (code or "E4").upper().strip()
-    focal_spec = ALL_SOLUTION_DEFINITIONS.get(focal_code, ALL_SOLUTION_DEFINITIONS["E4"])
+    custom_meta = custom_target_meta or {}
+    focal_spec = ALL_SOLUTION_DEFINITIONS.get(
+        focal_code,
+        {"name": custom_meta.get("name") or custom_meta.get("col") or "Selected target", "cols": []},
+    )
 
     # 1. Detect which of the 37 solutions actually exist with valid varying data in this dataset
     present_solutions = detect_present_solutions_in_df(master_df)
@@ -1179,7 +1324,29 @@ def _discover_empirical_causal_propagation(
     # 2. Extract focal series
     s_focal = None
     focal_col = None
-    if focal_code in present_solutions:
+    if focal_code == "C1" and master_df is not None and not master_df.empty:
+        requested_col = normalize_feature_name(custom_meta.get("col", ""))
+        matched_col = next(
+            (column for column in master_df.columns if normalize_feature_name(column) == requested_col),
+            None,
+        ) if requested_col else None
+        if matched_col:
+            try:
+                from portal.sxi_engine import encode_dynamic_target
+                s_focal, _ = encode_dynamic_target(
+                    master_df[matched_col],
+                    custom_meta.get("task_type") or "regression",
+                    custom_meta.get("positive_label"),
+                )
+                s_focal = pd.to_numeric(s_focal, errors="coerce").replace([np.inf, -np.inf], np.nan)
+                if s_focal.notna().sum() >= 10 and s_focal.nunique(dropna=True) > 1:
+                    focal_col = matched_col
+                else:
+                    s_focal = None
+            except (TypeError, ValueError) as exc:
+                logger.info("Custom target column %s could not be encoded for relationships: %s", matched_col, exc)
+                s_focal = None
+    elif focal_code in present_solutions:
         s_focal = present_solutions[focal_code]["series"]
         focal_col = present_solutions[focal_code]["col"]
     elif master_df is not None and not master_df.empty:
@@ -1227,12 +1394,13 @@ def _discover_empirical_causal_propagation(
     # Always discover upstream and downstream causal relationships across all other
     # solutions empirically present in the user's dataset so results are 100% consistent
     # regardless of how many dashboards were selected.
-    candidate_codes = [c for c in present_solutions.keys() if c != focal_code]
+    candidate_codes = [] if focal_code == "C1" else [c for c in present_solutions.keys() if c != focal_code]
     missing_selected_codes = set()
 
     upstream_scored = []
     downstream_scored = []
     comparable_pair_count = 0
+    custom_column_count = 0
     focal_stage = UNIVERSAL_LIFECYCLE_STAGE.get(focal_code, 20)
 
     if s_focal is not None and s_focal.notna().sum() >= 10:
@@ -1380,10 +1548,20 @@ def _discover_empirical_causal_propagation(
             else:
                 upstream_scored.append(item)
 
+    if focal_code == "C1" and s_focal is not None:
+        custom_items, custom_column_count = _custom_target_column_associations(
+            master_df,
+            s_focal,
+            focal_col,
+            correlation_threshold,
+        )
+        upstream_scored.extend(custom_items)
+        comparable_pair_count = custom_column_count
+
     # 5. Step 3.1: Proportional Financial Loss Attribution (The Dollar Allocation)
     all_scored = upstream_scored + downstream_scored
     total_r_weight = sum(abs(it["correlation_r"]) for it in all_scored) if all_scored else 0.0
-    exp_val = float(exposure_dollars or 0.0)
+    exp_val = 0.0 if focal_code == "C1" else float(exposure_dollars or 0.0)
 
     for it in all_scored:
         if total_r_weight > 0 and exp_val > 0:
@@ -1413,8 +1591,13 @@ def _discover_empirical_causal_propagation(
         "total_present_solutions": len(present_solutions),
         "focal_code": focal_code,
         "focal_col": focal_col,
+        "custom_target": focal_code == "C1",
+        "custom_column_count": custom_column_count,
         "analysis_status": (
             "insufficient_data" if s_focal is None or s_focal.notna().sum() < 10
+            else "insufficient_comparable_data" if focal_code == "C1" and custom_column_count == 0 and master_df is not None and len(master_df.columns) > 1
+            else "no_comparison" if focal_code == "C1" and custom_column_count == 0
+            else "completed" if focal_code == "C1"
             else "insufficient_comparable_data" if candidate_codes and comparable_pair_count == 0
             else "selected_kpi_unavailable" if missing_selected_codes
             else "no_comparison" if not candidate_codes
@@ -1575,42 +1758,27 @@ def _extract_dynamic_user_telemetry(
     direction = meta["dir"]
 
     # 1. Real Entities from master_df
-    top_supplier = "Supplier S002"
-    top_dc = "DC_South"
-    active_corridor = "Miami Corridor"
-    top_category = "Dairy"
+    top_supplier = ""
+    top_dc = ""
+    active_corridor = ""
+    top_category = ""
 
     if master_df is not None and not master_df.empty:
-        for c in ["base__supplier_id", "supplier_id", "vendor_id", "base__vendor_id", "supplier", "vendor"]:
-            if c in master_df.columns:
-                vc = master_df[c].dropna().value_counts()
-                if not vc.empty:
-                    val_s = str(vc.index[0])
-                    top_supplier = val_s if str(val_s).lower().startswith("supplier") else f"Supplier {val_s}"
-                    break
+        from portal.agents.step1_audit_engine import resolve_available_dimensions
 
-        for c in ["base__dc_id", "dc_id", "warehouse_id", "base__warehouse_id", "base__warehouse_location", "store_id", "facility_id"]:
-            if c in master_df.columns:
-                vc = master_df[c].dropna().value_counts()
-                if not vc.empty:
-                    val_dc = str(vc.index[0])
-                    top_dc = val_dc if any(p in str(val_dc).lower() for p in ["dc", "warehouse", "facility"]) else f"Distribution Center {val_dc}"
-                    break
+        dimensions = resolve_available_dimensions(master_df)
 
-        for c in ["base__city", "city", "country", "region", "shipping_lane", "channel"]:
-            if c in master_df.columns:
-                vc = master_df[c].dropna().value_counts()
-                if not vc.empty:
-                    val_corr = str(vc.index[0])
-                    active_corridor = val_corr if "corridor" in str(val_corr).lower() else f"{val_corr} Corridor"
-                    break
+        def most_common(*dimension_names):
+            column = next((dimensions.get(name) for name in dimension_names if dimensions.get(name)), None)
+            if column is None:
+                return ""
+            values = master_df[column].dropna().value_counts()
+            return str(values.index[0]) if not values.empty else ""
 
-        for c in ["base__category", "category", "base__subcategory", "subcategory", "merchandise_category", "segment"]:
-            if c in master_df.columns:
-                vc = master_df[c].dropna().value_counts()
-                if not vc.empty:
-                    top_category = str(vc.index[0])
-                    break
+        top_supplier = most_common("supplier")
+        top_dc = most_common("distribution_center", "warehouse")
+        active_corridor = most_common("region", "location")
+        top_category = most_common("category")
 
     # 2. Real Observed Metric Series from master_df
     s_valid = None
@@ -1775,21 +1943,17 @@ def _extract_dynamic_user_telemetry(
     gap_str = f"{delta_val:+.1f}{unit_str}"
 
     # Date Timeline from user's master_df
-    date_timeline = "recent operating cycles"
+    date_timeline = "No usable date or timestamp column is available"
     if master_df is not None and not master_df.empty:
-        for c in ["date", "order_date", "shipment_date", "timestamp"]:
-            if c in master_df.columns:
-                try:
-                    first_val = str(master_df[c].dropna().iloc[0]) if not master_df[c].dropna().empty else ""
-                    use_df = not bool(re.match(r"^\d{4}[-/]\d{1,2}[-/]\d{1,2}", first_val))
-                    s_dt = pd.to_datetime(master_df[c], errors="coerce", dayfirst=use_df).dropna()
-                    if not s_dt.empty:
-                        d_min = s_dt.min().strftime("%b %Y")
-                        d_max = s_dt.max().strftime("%b %Y")
-                        date_timeline = f"active telemetry horizon ({d_min} – {d_max})"
-                        break
-                except Exception:
-                    pass
+        from portal.agents.step1_audit_engine import parse_clean_datetime, resolve_date_column
+
+        date_col = resolve_date_column(master_df)
+        if date_col:
+            s_dt = parse_clean_datetime(master_df[date_col]).dropna()
+            if not s_dt.empty:
+                d_min = s_dt.min().strftime("%b %Y")
+                d_max = s_dt.max().strftime("%b %Y")
+                date_timeline = f"observed telemetry dates ({d_min} – {d_max})"
 
     # 4. If SXI json not yet generated, compute real correlation drivers on master_df
     if not sxi_drivers and master_df is not None and not master_df.empty:
@@ -1939,7 +2103,7 @@ def get_or_run_react_agent_dashboard(
         data_signature = (len(master_df), len(master_df.columns), str(master_df.columns[0]) if len(master_df.columns) > 0 else "")
     else:
         data_signature = None
-    AGENT_CONSOLE_CACHE_VERSION = "v7-custom-target-correlation"
+    AGENT_CONSOLE_CACHE_VERSION = "v8-custom-column-associations"
     force_refresh = bool(kwargs.get("force_refresh"))
     user_expectation = str(kwargs.get("user_expectation") or "").strip() or None
     deeper_recommendations = bool(kwargs.get("deeper_recommendations"))
@@ -2118,25 +2282,29 @@ def get_or_run_react_agent_dashboard(
         where_text = s1_res["where_text"]
         step1_sub = s1_res.get("step1_sub") or f"{telemetry['meta']['name']} in {active_corridor} has breached baseline."
     else:
-        valid_rec_count = len(master_df) if master_df is not None and not master_df.empty else 1000
-        step1_sub = f"{telemetry['meta']['name']} breached {target_str} baseline at {observed_str} ({gap_str} gap) in {active_corridor}."
+        valid_rec_count = len(master_df) if master_df is not None and not master_df.empty else 0
+        corridor_phrase = f" in {active_corridor}" if active_corridor else ""
+        step1_sub = f"{telemetry['meta']['name']} breached {target_str} baseline at {observed_str} ({gap_str} gap){corridor_phrase}."
         what_text = (
-            f"Performance across {valid_rec_count:,} records shows a systemic {gap_str} gap against the SLA. "
-            f"Severe tail-risk outliers drive downstream operational bottlenecks and a net annual financial impact of {exposure_formatted}."
+            f"Performance across {valid_rec_count:,} records shows a {gap_str} gap against the supplied baseline. "
+            f"Financial exposure: {exposure_formatted}. No downstream effect is asserted without a verified relationship."
         )
         t_stats = telemetry.get("temporal_stats")
         if t_stats:
             when_text = (
-                f"Data spanning {t_stats['n_intervals']:,} operating intervals indicates persistent breach starting in {t_stats['best_date']}. "
-                f"While performance fluctuated, the most acute clustering of severe tail-risk outliers occurred in {t_stats['worst_date']}."
+                f"Observed data spans {t_stats['n_intervals']:,} operating intervals from {t_stats['best_date']} to {t_stats['worst_date']}."
             )
         else:
-            when_text = (
-                f"Data spanning the operational timeline shows a persistent breach reaching {observed_str}."
-            )
+            when_text = telemetry["date_timeline"] + "; observation timing cannot be established."
+        observed_segments = []
+        if top_supplier:
+            observed_segments.append(f"supplier {top_supplier}")
+        if top_dc:
+            observed_segments.append(f"facility {top_dc}")
         where_text = (
-            f"Operational degradation is systemic across the network. "
-            f"However, Supplier {top_supplier} shows a heightened frequency of extreme delays concentrated at the {top_dc} facility."
+            f"Available columns identify {', '.join(observed_segments)}."
+            if observed_segments
+            else "No supplier or facility column is available to localize this result."
         )
 
     step1_narrative = (
@@ -2291,12 +2459,33 @@ def get_or_run_react_agent_dashboard(
         cohort_adj="breached" if _has_sla else "underperforming",
         baseline_adj="on-target" if _has_sla else "baseline",
         step2_top_driver=step2_drivers[0]["name"] if step2_drivers else None,
+        custom_target_meta=custom_target_meta if code == "C1" else None,
     )
     up_cnt = len(deep_causal_data["upstream_items"])
     down_cnt = len(deep_causal_data["downstream_items"])
-    focal_name = ALL_SOLUTION_DEFINITIONS.get(code, {}).get("name", code)
+    focal_name = (
+        custom_target_meta.get("name") or custom_target_meta.get("col") or "Selected target"
+        if code == "C1"
+        else ALL_SOLUTION_DEFINITIONS.get(code, {}).get("name", code)
+    )
 
-    if deep_causal_data.get("analysis_status") == "selected_kpi_unavailable":
+    if code == "C1" and deep_causal_data.get("analysis_status") == "insufficient_data":
+        step3_sub = f"The selected target column for {focal_name} was not available or did not contain enough valid values in this session."
+    elif code == "C1" and deep_causal_data.get("analysis_status") == "insufficient_comparable_data":
+        step3_sub = f"The selected target was found, but no other usable dataset columns had enough aligned variation to test."
+    elif code == "C1" and deep_causal_data.get("analysis_status") == "no_comparison":
+        step3_sub = f"No additional usable columns were available to compare with {focal_name}."
+    elif code == "C1" and up_cnt > 0:
+        step3_sub = (
+            f"Compared {focal_name} with {deep_causal_data.get('custom_column_count', 0)} usable dataset columns. "
+            f"Found {up_cnt} statistically associated column(s); association does not establish causation."
+        )
+    elif code == "C1":
+        step3_sub = (
+            f"Compared {focal_name} with {deep_causal_data.get('custom_column_count', 0)} usable dataset columns. "
+            "No statistically significant column associations were detected."
+        )
+    elif deep_causal_data.get("analysis_status") == "selected_kpi_unavailable":
         step3_sub = f"A KPI measure for one or more selected dashboards is unavailable, so relationships with {focal_name} cannot be tested."
     elif deep_causal_data.get("analysis_status") == "insufficient_comparable_data":
         step3_sub = f"The selected dashboard KPIs do not have enough aligned, varying observations to test relationships with {focal_name}."
@@ -2314,10 +2503,11 @@ def get_or_run_react_agent_dashboard(
     step3_propagation = {
         "subtitle": step3_sub,
         "analysis_status": deep_causal_data.get("analysis_status", "insufficient_data"),
-        "upstream_title": f"UPSTREAM KPI ASSOCIATIONS TO {focal_name.upper()}",
-        "upstream_icon": "⛓️",
+        "custom_target": code == "C1",
+        "upstream_title": f"COLUMNS ASSOCIATED WITH {str(focal_name).upper()}" if code == "C1" else f"UPSTREAM KPI ASSOCIATIONS TO {focal_name.upper()}",
+        "upstream_icon": "📊" if code == "C1" else "⛓️",
         "upstream_items": deep_causal_data["upstream_items"],
-        "downstream_title": f"DOWNSTREAM KPI ASSOCIATIONS FROM {focal_name.upper()}",
+        "downstream_title": "INTERPRETATION" if code == "C1" else f"DOWNSTREAM KPI ASSOCIATIONS FROM {focal_name.upper()}",
         "downstream_icon": "💥",
         "downstream_items": deep_causal_data["downstream_items"],
     }
@@ -2633,7 +2823,10 @@ def get_or_run_react_agent_dashboard(
                     step3_propagation["downstream_title"]
                 )
             elif not deep_causal_data["downstream_items"]:
-                step3_propagation["downstream_title"] = f"DOWNSTREAM BUSINESS IMPACT ({top_dc})"
+                step3_propagation["downstream_title"] = (
+                    f"DOWNSTREAM BUSINESS IMPACT ({top_dc})" if top_dc
+                    else "DOWNSTREAM BUSINESS IMPACT"
+                )
 
             if ai_narrative.get("step3_downstream_items") and isinstance(ai_narrative["step3_downstream_items"], list) and deep_causal_data["downstream_items"]:
                 valid_down = []

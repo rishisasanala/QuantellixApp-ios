@@ -167,3 +167,6 @@ provider-key.txt
 *.apk
 *.aab
 .DS_Store
+
+# XGBoost staged by tools/package_android_xgboost.py
+/src/xgboost/

@@ -22,7 +22,7 @@ from portal.agents.step1_audit_engine import (
 )
 
 logger = logging.getLogger(__name__)
-VERSION = "step1-evidence-narration-v20-custom-target"
+VERSION = "step1-evidence-narration-v21-custom-segments"
 _REPORT_CACHE = {}
 _TOKEN = re.compile(r"\{\{([a-z_]+)\}\}")
 # The model has freedom over organization and connective language. New factual
@@ -199,26 +199,42 @@ def _metric(df, code, sxi_data=None):
 
 def _dates(df, code=""):
     priority = (["event_timestamp", "date", "order_date"] if code in {"G1", "G2", "G3"} else [])
-    for name in priority + ["order_date", "event_timestamp", "shipment_date", "transaction_date",
-                 "created_at", "ticket_opened_at", "timestamp", "date"]:
+    aliases = priority + ["order_date", "event_timestamp", "shipment_date", "transaction_date",
+                 "created_at", "ticket_opened_at", "timestamp", "date"]
+    candidate_cols = []
+    for name in aliases:
         col = (next((c for c in df.columns if str(c).lower().startswith("fulfillment__") and
                      _bare(c) == name), None) or next((c for c in df.columns if "__" not in str(c) and
                                                        _bare(c) == name), None)
                if code in {"G1", "G2", "G3"} else _column(df, [name]))
-        if col is None:
-            continue
+        if col is not None and col not in candidate_cols:
+            candidate_cols.append(col)
+    for col in df.columns:
+        bare = _bare(col)
+        name = re.sub(r"[^a-z0-9]+", "_", bare)
+        is_datetime = pd.api.types.is_datetime64_any_dtype(df[col])
+        is_named_date = bool(re.search(r"(date|time|timestamp|_at$|_on$)", name))
+        is_duration = any(term in name for term in (
+            "duration", "latency", "lead_time", "lag_time", "elapsed",
+            "horizon", "cutoff", "shift", "on_time",
+        ))
+        if (is_datetime or is_named_date) and not is_duration and col not in candidate_cols:
+            candidate_cols.append(col)
+
+    for col in candidate_cols:
+        name = re.sub(r"[^a-z0-9]+", "_", _bare(col))
         if pd.api.types.is_numeric_dtype(df[col]):
             vals = pd.to_numeric(df[col], errors="coerce")
             median = vals.dropna().median()
             if pd.isna(median):
                 continue
-            if name == "date" and 20000101 <= median <= 21001231:
+            if "date" in name and 20000101 <= median <= 21001231:
                 parsed = pd.to_datetime(vals.astype("Int64").astype("string"), format="%Y%m%d", errors="coerce", utc=True)
-            elif "timestamp" in name and median >= 1e14:
+            elif any(token in name for token in ("timestamp", "_time", "_at")) and median >= 1e14:
                 parsed = pd.to_datetime(vals, unit="us", errors="coerce", utc=True)
-            elif "timestamp" in name and median >= 1e11:
+            elif any(token in name for token in ("timestamp", "_time", "_at")) and median >= 1e11:
                 parsed = pd.to_datetime(vals, unit="ms", errors="coerce", utc=True)
-            elif "timestamp" in name and median >= 1e9:
+            elif any(token in name for token in ("timestamp", "_time", "_at")) and median >= 1e9:
                 parsed = pd.to_datetime(vals, unit="s", errors="coerce", utc=True)
             else:
                 continue
@@ -644,7 +660,12 @@ def build_step1_evidence(df, code, sxi_data=None):
     if code in {"G1", "G3"}:
         dimensions["channel"] = _column(df, ["sessionPrimaryChannelGroup", "sessionSourceMedium", "traffic_source", "channel"])
         dimensions["device"] = _column(df, ["deviceCategory", "device_type"])
-    priority_dims = ["channel", "device"] if code in {"G1", "G3"} else ["supplier", "distribution_center", "warehouse", "channel", "category", "location"]
+    priority_dims = (
+        ["channel", "device"] if code in {"G1", "G3"} else
+        ["department", "division", "category", "region", "location", "supplier",
+         "distribution_center", "warehouse", "channel"] if code == "C1" else
+        ["supplier", "distribution_center", "warehouse", "channel", "category", "location"]
+    )
     primary = next(((key, dimensions[key]) for key in priority_dims
                     if dimensions.get(key) and df[dimensions[key]].nunique(dropna=True) > 1), None)
     if primary:
@@ -681,7 +702,7 @@ def build_step1_evidence(df, code, sxi_data=None):
                         desc = f"{top:,} anomaly observations for {group} {location}; these facility counts are subsets of the segment's {int(row['tails']):,} anomaly observations"
                         fact("where", "facility", "The facility breakdown records {{facility_measure}}.", {"facility_measure": desc}, [dim_col, other, col])
                 # 2-way cross-segment anomaly pocket for WHAT (e.g. Supplier x Facility / Channel x Category)
-                sec_col = next((dimensions[k] for k in ("distribution_center", "warehouse", "category", "channel", "device")
+                sec_col = next((dimensions[k] for k in ("department", "division", "distribution_center", "warehouse", "category", "channel", "device")
                                 if dimensions.get(k) and dimensions[k] != dim_col and df[dimensions[k]].nunique(dropna=True) > 1), None)
                 if sec_col and valid.any():
                     base_rate = float(anomaly_mask.sum()) / float(valid.sum())
