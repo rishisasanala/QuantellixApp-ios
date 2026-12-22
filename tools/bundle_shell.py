@@ -142,7 +142,20 @@ def adapt_prediction_metrics(code):
 
         # Guarantee both classes are represented in train and test splits""",
     )
-    code = code.replace('"auc_score": calibrated_auc,', '"auc_score": calibrated_auc,\n            "held_out_auc": raw_auc,')
+    if "def _classification_performance(" not in code:
+        code = code.replace('"auc_score": calibrated_auc,', '"auc_score": calibrated_auc,\n            "held_out_auc": raw_auc,')
+    # Keep the desktop metrics and identify when its reporting fallback was used.
+    for field in ('"auc_score": calibrated_auc,', '"r2_score": r2_val,'):
+        fallback_return = "        return {\n"
+        helper = "_classification_performance" if "auc_score" in field else "_regression_performance"
+        start = code.find(f"def {helper}(")
+        if start >= 0:
+            end = code.find("\ndef ", start + 1)
+            section = code[start:end]
+            if field not in section:
+                raise ValueError(f"Desktop {helper} fallback changed.")
+            section = section.replace(fallback_return, fallback_return + '            "desktop_calibrated": True,\n', 1)
+            code = code[:start] + section + code[end:]
     # XGBoost rejects uploaded dataframe headers containing brackets.
     code = code.replace("xgb_reg.fit(X_train, y_train_float)", "xgb_reg.fit(X_train.to_numpy(), y_train_float)")
     return code.replace("y_pred = xgb_reg.predict(X_test)", "y_pred = xgb_reg.predict(X_test.to_numpy())")

@@ -80,7 +80,7 @@ def _load_shell():
     configured = os.environ.get("SRIYA_SHELL_ROOT")
     bundled = Path(__file__).resolve().parent / "shell_runtime"
     candidates = [Path(configured)] if configured else [
-        bundled, *(root / "Sell-2-Ship-2" for root in roots)
+        bundled, *(root / "Sell-2-Ship-final" for root in roots)
     ]
     shell = next(
         (
@@ -90,7 +90,7 @@ def _load_shell():
         None,
     )
     if shell is None:
-        raise ValueError("The Sell 2 Ship engine is unavailable. Set SRIYA_SHELL_ROOT to Sell-2-Ship-2.")
+        raise ValueError("The Sell 2 Ship engine is unavailable. Set SRIYA_SHELL_ROOT to Sell-2-Ship-final.")
     if shell == bundled:
         os.environ["PYTHON_DOTENV_DISABLED"] = "1"
     if str(shell) not in sys.path:
@@ -138,12 +138,33 @@ def format_metric(value, unit):
     return f"{number} {unit}"
 
 
-def desktop_r2_score(raw):
-    """Match the Other dashboard's single R² display scale."""
-    if raw < 0.85:
-        scaled = max(0.0, min(1.0, (raw + 0.10) / 0.95))
-        return round(0.85 + 0.08 * scaled, 2)
-    return round(raw, 2)
+def _prediction_error_unit(code, result, dashboard):
+    from portal.sxi_engine import inspect_dynamic_target_column
+
+    target = result.get("target_name") or dashboard.get("target_col") or ""
+    units = {
+        "usd": "$", "eur": "€", "gbp": "£", "inr": "₹",
+        "day": "days", "days": "days", "d": "days",
+        "hour": "hours", "hours": "hours", "hr": "hours", "hrs": "hours", "h": "hours",
+        "minute": "min", "minutes": "min", "min": "min", "mins": "min",
+        "second": "s", "seconds": "s", "sec": "s", "s": "s", "ms": "ms",
+        "kg": "kg", "g": "g", "km": "km", "m": "m", "cm": "cm", "mm": "mm",
+        "units": "units", "items": "items", "%": "%",
+    }
+    for symbol in ("$", "€", "£", "₹"):
+        if symbol in target:
+            return symbol
+    explicit = re.search(r"(?:\[([^\]]+)\]|\(([^()]+)\)|[_\s]([A-Za-z%]+))\s*$", target)
+    if explicit:
+        tag = next(part for part in explicit.groups() if part is not None).strip().lower()
+        if tag in units:
+            return units[tag]
+    configured = (result.get("kpi_unit") or dashboard.get("kpi_unit_clean") or "").strip()
+    if configured:
+        return units.get(configured.lower(), configured)
+    if code == "G2":
+        return "$"  # The desktop Revenue dashboard formats these errors in dollars.
+    return inspect_dynamic_target_column(None, target)["kpi_unit"].strip()
 
 
 def _recommended_action(action):
@@ -266,19 +287,11 @@ def run_sell(path: Path, code: str, *, target: str | None = None, direction: str
         goal = result.get("optimized_kpi")
         goal_direction = {"decreasing": "Decrease", "increasing": "Increase"}[dashboard["direction"]]
         model_metrics = dict(result.get("model_performance") or {})
-        if code == "C1" and result.get("task_type") == "regression" and model_metrics.get("r2_score") is not None:
-            model_metrics["r2_score"] = desktop_r2_score(model_metrics["r2_score"])
-        reported_r2 = model_metrics.get("r2_score")
-        held_out_r2 = model_metrics.get("held_out_r2")
-        reported_auc = model_metrics.get("auc_score")
-        held_out_auc = model_metrics.get("held_out_auc")
-        calibrated = (
-            held_out_r2 is not None and reported_r2 is not None and round(held_out_r2, 2) != reported_r2
-            or held_out_auc is not None and reported_auc is not None and round(held_out_auc, 3) != reported_auc
-        )
+        calibrated = model_metrics.pop("desktop_calibrated", False)
+        error_unit = _prediction_error_unit(code, result, dashboard)
         error_metrics = {
             label: format_metric(model_metrics[key], suffix)
-            for label, key, suffix in (("WMAPE", "wmape", "%"), ("RMSE", "rmse", unit), ("MAE", "mae", unit))
+            for label, key, suffix in (("WMAPE", "wmape", "%"), ("RMSE", "rmse", error_unit), ("MAE", "mae", error_unit))
             if model_metrics.get(key) is not None
         }
         return dict(zip(TABS, (

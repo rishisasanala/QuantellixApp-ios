@@ -647,25 +647,33 @@ UNIVERSAL_KPI_REGISTRY: Dict[str, Dict[str, Any]] = {
 DIMENSION_CANDIDATES: Dict[str, List[str]] = {
     "supplier": [
         "supplier_id", "base__supplier_id", "vendor_id", "supplier_name",
-        "supplier", "vendor", "manufacturer", "itemAffiliation", "fulfillment__itemAffiliation",
+        "supplier_code", "supplier_name", "vendor_name", "vendor_code",
+        "partner_id", "partner_name", "supplier", "vendor", "manufacturer",
+        "itemAffiliation", "fulfillment__itemAffiliation",
     ],
     "distribution_center": [
         "dc_id", "base__dc_id", "distribution_center", "fulfillment_center",
-        "facility_id", "hub_id", "warehouse_location", "base__warehouse_location",
+        "dc_name", "distribution_center_id", "distribution_center_name",
+        "fulfillment_center_id", "fulfillment_center_name", "facility_id",
+        "facility_name", "hub_id", "site_id", "warehouse_location",
+        "base__warehouse_location",
     ],
     "warehouse": [
         "warehouse_id", "warehouse_location", "base__warehouse_location",
-        "store_id", "base__store_id", "plant_id", "storage_location",
+        "warehouse_name", "warehouse", "store_id", "base__store_id",
+        "plant_id", "storage_location",
     ],
     "region": [
         "region", "fulfillment__region", "country", "base__country",
         "shipping_country", "base__shipping_country", "fulfillment__country",
-        "subcontinent", "fulfillment__subcontinent", "zone", "corridor",
+        "shipping_region", "state", "province", "market", "subcontinent",
+        "fulfillment__subcontinent", "zone", "corridor",
     ],
     "location": [
         "city", "base__city", "fulfillment__city", "Location",
         "fulfillment__Location", "Customer Ref - Home Location",
         "fulfillment__Customer Ref - Home Location", "destination",
+        "destination_city", "destination_location", "shipping_location",
     ],
     "product": [
         "sku_id", "base__sku_id", "product_id", "base__product_id",
@@ -677,6 +685,14 @@ DIMENSION_CANDIDATES: Dict[str, List[str]] = {
         "category", "base__category", "sub_category", "base__sub_category",
         "subcategory", "base__subcategory", "itemCategory", "fulfillment__itemCategory",
         "brand", "base__brand", "itemBrand", "fulfillment__itemBrand",
+    ],
+    "department": [
+        "department", "department_name", "department_id", "dept", "dept_name",
+        "base__department", "base__department_name", "fulfillment__department",
+    ],
+    "division": [
+        "division", "division_name", "division_id", "business_unit", "business_unit_name",
+        "base__division", "base__division_name", "fulfillment__division",
     ],
     "order_id": [
         "order_id", "base__order_id", "Order ID", "fulfillment__Order ID",
@@ -1121,6 +1137,19 @@ def resolve_available_dimensions(df: pd.DataFrame) -> Dict[str, Optional[str]]:
                 col_actual = cols_lower[c_low]
                 if df[col_actual].notna().sum() > 0:
                     resolved[dim_name] = col_actual
+                    break
+        if resolved[dim_name] is None:
+            def unprefixed(value):
+                normalized = str(value).strip().lower()
+                for prefix in ("base__", "fulfillment__"):
+                    if normalized.startswith(prefix):
+                        return normalized[len(prefix):]
+                return normalized
+
+            candidate_names = {unprefixed(candidate) for candidate in cands}
+            for col in df.columns:
+                if unprefixed(col) in candidate_names and df[col].notna().sum() > 0:
+                    resolved[dim_name] = col
                     break
     return resolved
 
@@ -2382,7 +2411,7 @@ def run_step1_operational_anomaly_audit(
             if idx_r == 0:
                 all_hotspots.append(entry)
 
-        where_dict[dim_key].extend(dim_entries)
+        where_dict.setdefault(dim_key, []).extend(dim_entries)
 
     # Sort all_hotspots prioritizing genuine anomalies (material mean dev or tail lift)
     all_hotspots.sort(
