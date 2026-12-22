@@ -214,7 +214,7 @@ def run_sell(path: Path, code: str, *, target: str | None = None, direction: str
             meta = {"solution_keys": ["c1"], "custom_solution_cfg": custom}
             (Path(work) / f"session_meta_{run_id}.json").write_text(json.dumps(meta), encoding="utf-8")
         if on_progress:
-            on_progress("Building your prediction model…")
+            on_progress(4)
         token = active_agent.set(agent)
         try:
             result = run_sxi_optimization(
@@ -228,6 +228,8 @@ def run_sell(path: Path, code: str, *, target: str | None = None, direction: str
         if csv_path is not None:
             shutil.copyfile(agent1["sxi_csv_path"], csv_path)
         dashboard = result.get("dashboard_data") or {}
+        if on_progress:
+            on_progress(5)
         current = active_agent.set(agent)
         try:
             agentic = get_or_run_react_agent_dashboard(
@@ -237,7 +239,6 @@ def run_sell(path: Path, code: str, *, target: str | None = None, direction: str
             anomalies = get_step1_report(raw, code, run_id, work)
         finally:
             active_agent.reset(current)
-        step_info = agentic.get("step_info") or {}
         drivers = agentic.get("agentic_interpret_drivers") or []
         impact = agentic.get("agentic_propagation_info") or {}
         related = {
@@ -258,15 +259,25 @@ def run_sell(path: Path, code: str, *, target: str | None = None, direction: str
                 }
                 for rank, driver in zip(driver_names, drivers)
             },
-            "Reason": related,
+            **({"Reason": related} if code != "C1" else {}),
             "Explore": {
-                "Overview": step_info.get("step4_sub"),
-                "Remediation Options": [
-                    {key: item[key] for key in ("title", "owner", "horizon", "bullets", "trade_offs")
-                     if item.get(key)}
-                    for item in (agentic.get("agentic_remediation_scenarios") or [])
-                    if isinstance(item, dict)
-                ],
+                f"Scenario {item['level']}": {
+                    "Title": item.get("title"),
+                    "Horizon": item.get("horizon"),
+                    "Owner": item.get("owner"),
+                    "Steps": item.get("bullets"),
+                    "Trade-Off Evaluation": {
+                        label: item["trade_offs"][key]
+                        for key, label in (
+                            ("recovery", "Projected Recovery"),
+                            ("effort_cost", "Effort / Cost" if code == "C1" else "Effort / Capex"),
+                            ("timeline", "Implementation"),
+                        )
+                        if (item.get("trade_offs") or {}).get(key)
+                    },
+                }
+                for item in (agentic.get("agentic_remediation_scenarios") or [])
+                if isinstance(item, dict) and item.get("level") in {"L1", "L2", "L3"}
             },
         }
         recommendation = _recommended_action(dashboard.get("recommended_action"))
@@ -276,8 +287,11 @@ def run_sell(path: Path, code: str, *, target: str | None = None, direction: str
             {"title": chart["title"], "png": b64encode(Path(chart["path"]).read_bytes()).decode("ascii")}
             for chart in summary.get("charts", []) if Path(chart["path"]).is_file()
         ]
-        for key in ("numeric_kpi_stats", "deep_insights"):
-            eda[key] = summary.get(key)
+        eda["numeric_kpi_stats"] = summary.get("numeric_kpi_stats")
+        eda["deep_insights"] = [
+            {key: insight[key] for key in ("badge", "headline", "detail", "impact") if insight.get(key)}
+            for insight in (summary.get("deep_insights") or [])
+        ]
         correlation, tree = _model_visuals(
             result, agent1["sxi_df"], run_id, work, custom or get_solution_config(code.lower()),
         )

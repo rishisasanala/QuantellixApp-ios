@@ -130,6 +130,7 @@ def _normalize_dirty_nulls(df: pd.DataFrame) -> Tuple[pd.DataFrame, int]:
 def clean_and_preprocess(
     merged_df: pd.DataFrame,
     extra_protected_cols: Optional[Set[str]] = None,
+    on_progress=None,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, Dict[str, Any]]:
     """
     Perform leakage-safe cleaning and produce dual output DataFrames:
@@ -208,6 +209,8 @@ def clean_and_preprocess(
     )
 
     # 4. Build SXI-ready feature matrix (sxi_df)
+    if on_progress:
+        on_progress(2)
     sxi_df = raw_df.copy()
     if "_sxi_source_position" not in sxi_df.columns:
         sxi_df["_sxi_source_position"] = np.arange(len(sxi_df), dtype=np.int64)

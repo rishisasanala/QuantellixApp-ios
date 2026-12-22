@@ -215,13 +215,16 @@ def bundle(source: Path, dest: Path) -> None:
         "    selected_solutions: Optional[List[str]] = None,\n    on_progress=None,",
     )
     for line, message in (
-        ("    tables, ingestion_summary = ingest_files(file_paths)", "Reading dataset and checking columns…"),
-        ("    merged_df, merge_audit = merge_tables(tables)", "Preparing and preprocessing the dataset…"),
-        ("    eda_summary = run_upgraded_eda(", "Generating exploratory data analysis…"),
+        ("    tables, ingestion_summary = ingest_files(file_paths)", 1),
+        ("    eda_summary = run_upgraded_eda(", 3),
     ):
         if pipeline_code.count(line) != 1:
             raise ValueError("The desktop ingestion pipeline changed. Review its progress stages.")
-        pipeline_code = pipeline_code.replace(line, f'    if on_progress:\n        on_progress("{message}")\n' + line)
+        pipeline_code = pipeline_code.replace(line, f'    if on_progress:\n        on_progress({message})\n' + line)
+    pipeline_code = pipeline_code.replace(
+        "merged_df, extra_protected_cols=extra_protected_cols",
+        "merged_df, extra_protected_cols=extra_protected_cols, on_progress=on_progress",
+    )
     pipeline.write_text(pipeline_code, encoding="utf-8")
     ingestion = output / "agents" / "agent1" / "ingestion.py"
     code = ingestion.read_text(encoding="utf-8")
@@ -258,6 +261,13 @@ def bundle(source: Path, dest: Path) -> None:
     cleaning = output / "agents" / "agent1" / "cleaning.py"
     code = cleaning.read_text(encoding="utf-8").replace(
         "np.issubdtype(s.dtype, np.datetime64)", "pd.api.types.is_datetime64_any_dtype(s.dtype)"
+    )
+    code = code.replace(
+        "    extra_protected_cols: Optional[Set[str]] = None,",
+        "    extra_protected_cols: Optional[Set[str]] = None,\n    on_progress=None,",
+    ).replace(
+        "    sxi_df = raw_df.copy()",
+        "    if on_progress:\n        on_progress(2)\n    sxi_df = raw_df.copy()",
     )
     cleaning.write_text(code, encoding="utf-8")
     engine = output / "sxi_engine.py"

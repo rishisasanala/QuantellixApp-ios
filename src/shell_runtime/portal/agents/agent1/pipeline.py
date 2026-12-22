@@ -36,17 +36,15 @@ def run_agent1_pipeline(
 
     # 1. Multi-file ingestion & schema profiling
     if on_progress:
-        on_progress("Reading dataset and checking columns…")
+        on_progress(1)
     tables, ingestion_summary = ingest_files(file_paths)
 
     # 2. Intelligent lossless merge (with & without primary key)
-    if on_progress:
-        on_progress("Preparing and preprocessing the dataset…")
     merged_df, merge_audit = merge_tables(tables)
 
     # 3. Leakage-safe cleaning & dual-output preprocessing
     raw_df, sxi_df, cleaning_audit = clean_and_preprocess(
-        merged_df, extra_protected_cols=extra_protected_cols
+        merged_df, extra_protected_cols=extra_protected_cols, on_progress=on_progress
     )
 
     raw_csv_path = os.path.join(session_dir, "total.csv")
@@ -59,7 +57,7 @@ def run_agent1_pipeline(
 
     # 4. Upgraded Automated EDA
     if on_progress:
-        on_progress("Generating exploratory data analysis…")
+        on_progress(3)
     eda_summary = run_upgraded_eda(
         raw_df=raw_df,
         sxi_df=sxi_df,
