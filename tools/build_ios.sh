@@ -31,7 +31,7 @@ if (( XCODE_MAJOR < 26 )); then
 fi
 
 # Demo build: SRIYA_DEMO_KEY="sk-..." builds the key into the app, so the agent
-# runs in the background and the Connect button is hidden. The key file exists
+# runs in the background (there is no key screen, as on Android). The key file exists
 # only during the build (it is git-ignored) and is deleted afterwards.
 # Anyone who has the built app can extract the key. Use a separate key with a
 # spending limit, keep the build private, and revoke the key after the demo.
@@ -41,7 +41,7 @@ if [[ -n "${SRIYA_DEMO_KEY:-}" ]]; then
     echo "$KEY_FILE already exists. Remove it before a demo build." >&2
     exit 1
   fi
-  echo "Demo build: the provider key is built into the app and the Connect button is hidden." >&2
+  echo "Demo build: the provider key is built into the app." >&2
   trap 'rm -f "$KEY_FILE"' EXIT
   ( umask 077; printf '%s' "$SRIYA_DEMO_KEY" > "$KEY_FILE" )
 elif [[ -f "$KEY_FILE" && "${ALLOW_BUNDLED_KEY:-0}" != "1" ]]; then

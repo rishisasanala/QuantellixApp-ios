@@ -19,7 +19,7 @@ git diff --no-index src/main.py src/main_ios.py
 ## What differs from Android
 
 - **Its own design ("Aurora"):** follows Apple's Human Interface Guidelines. Large titles, a gradient hero card, workflows as an inset grouped list (like iOS Settings), iMessage-style chat with suggestion chips, a scrolling segmented tab strip, metric tiles and feature bars in the results, iOS-style filled buttons and haptics. The workflows and analysis are the same as on Android.
-- **Provider key:** Tap **Connect** in the header and paste a Gemini or OpenAI key. The app stores it in `Library/Caches`, which iOS excludes from backups. This is the iOS counterpart of the Android `no_backup` file. The app also reads `SRIYA_PROVIDER_API_KEY` and, like Android, a bundled `assets/provider-key.txt` if one is present. The build script refuses to bundle that file, because anyone with the `.ipa` can unzip it and read the key.
+- **Provider key:** handled exactly like Android, in the background with no key screen. The app reads `SRIYA_PROVIDER_API_KEY` or a key built into the app (`assets/provider-key.txt`, see *Demo build* below). Without a key, the analysis still runs; only the AI-written parts (Agentic Summary narration and chat answers) are off.
 - **Same workflows, values and text as Android:** `main_ios.py` keeps Android's workflow code line for line, and `tests/test_ios.py` checks that every result tab shows exactly the same values and text as the Android views for the same analysis.
 
 ## Build paths
@@ -71,7 +71,7 @@ The simulator app can also be downloaded from GitHub Actions instead: unzip `Sri
 
 ### Demo build (key built in, no key screen)
 
-For presentations. The agent runs in the background and the **Connect** button is hidden:
+For presentations. The agent runs in the background with the key built in:
 
 ```sh
 SRIYA_DEMO_KEY="sk-..." PYTHON=python ./tools/build_ios.sh simulator
@@ -83,7 +83,7 @@ The key is written to `src/assets/provider-key.txt` (git-ignored) only for the b
 - Build it on the presenting Mac only. Don't share the built app or upload it anywhere.
 - Revoke the key after the presentation.
 
-Builds without `SRIYA_DEMO_KEY`, including the GitHub Actions build, keep the **Connect** button.
+Builds without `SRIYA_DEMO_KEY`, including the GitHub Actions build, have no key: the analysis runs, the AI-written parts are off.
 
 ### C. A Mac, real iPhone (free Apple ID)
 

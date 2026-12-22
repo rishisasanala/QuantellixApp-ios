@@ -7,8 +7,8 @@ and text. Compare them with:  git diff --no-index src/main.py src/main_ios.py
 The iOS-only changes are marked "iOS:":
   * Its own visual design ("Aurora", presentation_ios.py) following Apple's
     Human Interface Guidelines; the workflow handlers are Android's.
-  * Provider key: entered in the app (Connect) and kept in the iOS Caches
-    folder, which iOS excludes from backups; or built into a demo build.
+  * Provider key: as on Android, read in the background (environment or a key
+    built into the app); there is no key screen.
   * Haptics, scroll-to-results and screenshot scenes for the CI build.
 Build with:  flet build ipa --module-name main_ios   (see IOS.md)
 """
@@ -215,118 +215,19 @@ def main(page: ft.Page):
     storage = ft.StoragePaths()
     provider_key = os.environ.get("SRIYA_PROVIDER_API_KEY", "").strip()
 
-    preloaded = loaded = False
-
     async def load_connection():
-        nonlocal provider_key, preloaded, loaded
+        nonlocal provider_key
         try:
             bundled_key = Path(__file__).parent / "assets" / "provider-key.txt"
             if not provider_key and bundled_key.is_file():
                 provider_key = bundled_key.read_text(encoding="utf-8").strip()
-            # iOS: a key built into the app (demo build) or set in the environment
-            # runs the agent in the background with no key UI on screen.
-            preloaded = bool(provider_key)
-            if not provider_key and not page.web:
-                saved_key = await saved_key_path()
-                if saved_key is not None and saved_key.is_file():
+            if not provider_key and not page.web and page.platform == ft.PagePlatform.ANDROID:
+                cache = Path(await storage.get_application_cache_directory())
+                saved_key = cache.parent / "no_backup" / "sriya-provider-key"
+                if saved_key.is_file():
                     provider_key = saved_key.read_text(encoding="utf-8").strip()
         except OSError:
             logger.debug("Could not load provider key", exc_info=True)
-        loaded = True
-        refresh_connection_badge()
-        page.update()
-
-    async def saved_key_path():
-        # iOS: Library/Caches is never included in iCloud or Finder backups. It is
-        # the closest iOS equivalent of the Android no_backup folder.
-        cache = Path(await storage.get_application_cache_directory())
-        if page.platform == ft.PagePlatform.IOS:
-            return cache / "sriya-provider-key"
-        if page.platform == ft.PagePlatform.ANDROID:
-            return cache.parent / "no_backup" / "sriya-provider-key"
-        return None
-
-    # iOS: in-app "Agent connection" sheet. The tester pastes the provider key on
-    # the device instead of shipping it inside the app bundle.
-    key_field = ft.TextField(
-        label="Gemini or OpenAI API key", password=True, can_reveal_password=True,
-        autofocus=True, border_radius=12,
-    )
-    key_message = ft.Text("", size=12, color="#B3261E")
-
-    def close_connection(_=None):
-        page.pop_dialog()
-        page.update()
-
-    async def save_connection(_):
-        nonlocal provider_key
-        candidate = (key_field.value or "").strip()
-        try:
-            direct_agent(candidate)  # Uses the same format check as the analysis path.
-            path = await saved_key_path()
-            if path is not None:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(candidate, encoding="utf-8")
-                path.chmod(0o600)
-        except (ValueError, OSError) as error:
-            key_message.value = str(error) if isinstance(error, ValueError) else "The key could not be saved."
-            page.update()
-            return
-        provider_key = candidate
-        key_field.value = key_message.value = ""
-        refresh_connection_badge()
-        close_connection()
-        chat_message("Agent connection saved. Agentic narration will run with your next analysis.")
-        await tap_feedback()
-        page.update()
-
-    async def remove_connection(_):
-        nonlocal provider_key
-        try:
-            path = await saved_key_path()
-            if path is not None:
-                path.unlink(missing_ok=True)
-        except OSError:
-            logger.debug("Could not remove provider key", exc_info=True)
-        provider_key = os.environ.get("SRIYA_PROVIDER_API_KEY", "").strip()
-        key_field.value = key_message.value = ""
-        refresh_connection_badge()
-        close_connection()
-
-    def open_connection(_):
-        key_message.value = ""
-        page.show_dialog(ft.AlertDialog(
-            adaptive=True,
-            title=ft.Text("Agent connection"),
-            content=ft.Column([
-                ft.Text("Agentic narration and follow-up questions use your provider key. "
-                        "The key stays on this iPhone and is excluded from backups.",
-                        size=13, color=SECONDARY),
-                key_field, key_message,
-            ], tight=True, spacing=10),
-            actions=[
-                ft.TextButton("Remove", on_click=remove_connection),
-                ft.TextButton("Cancel", on_click=close_connection),
-                ft.TextButton("Save", on_click=save_connection),
-            ],
-        ))
-
-    connection_badge = ft.Container(
-        visible=False,  # iOS: shown after load_connection, unless the key is preloaded
-        border_radius=999, padding=ft.Padding.symmetric(horizontal=12, vertical=7),
-        on_click=open_connection, ink=True,
-    )
-
-    def refresh_connection_badge():
-        connected = bool(provider_key)
-        connection_badge.visible = loaded and not preloaded
-        tint = GREEN if connected else ACCENT
-        connection_badge.bgcolor = "#E4F7E9" if connected else ACCENT_SOFT
-        connection_badge.content = ft.Row([
-            ft.Icon(ft.Icons.BOLT_ROUNDED if connected else ft.Icons.KEY_ROUNDED, size=14, color=tint),
-            ft.Text("Agent on" if connected else "Connect", size=13, color=tint,
-                    weight=ft.FontWeight.W_600),
-        ], spacing=4, tight=True)
 
     stage = ft.Dropdown(label="Choose A Module", options=[ft.DropdownOption(name) for name in stages],
                         expand=True, filled=True, fill_color=FILL, border_radius=12, border_width=0)
@@ -810,8 +711,7 @@ def main(page: ft.Page):
         target, direction,
         ft.Row([run]),
     ]
-    # iOS: compact navigation bar with the app mark and the connection badge.
-    refresh_connection_badge()
+    # iOS: compact navigation bar with the app mark.
     brand = ft.Container(
         padding=ft.Padding.only(left=4, right=0, top=2, bottom=2),
         content=ft.Row([
@@ -827,7 +727,6 @@ def main(page: ft.Page):
                 text("SriyaAI", size=17, weight=ft.FontWeight.BOLD),
                 footnote("Decision Intelligence", size=11),
             ], spacing=0, expand=True),
-            connection_badge,
         ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
     )
     # iOS: iMessage-style composer.

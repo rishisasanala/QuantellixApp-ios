@@ -99,39 +99,18 @@ class IOSAppTests(TestCase):
         filled = {c.content for c in find(workspace, lambda c: isinstance(c, ft.CupertinoFilledButton))}
         self.assertEqual(filled, {"Choose file", "Run analysis", "Remove"})
 
-    def test_preloaded_key_hides_connect_badge(self):
-        for key, visible in (("sk-demo_" + "a" * 40, False), ("", True)):
-            with self.subTest(preloaded=bool(key)), TemporaryDirectory() as cache, \
+    def test_no_key_screen_as_on_android(self):
+        """Like Android, the key is read in the background; nothing on screen asks for it."""
+        for key in ("sk-demo_" + "a" * 40, ""):
+            with self.subTest(key_set=bool(key)), TemporaryDirectory() as cache, \
                     patch.dict("os.environ", {"SRIYA_PROVIDER_API_KEY": key, "SRIYA_UI_SCENE": ""}):
                 page, workspace = build(cache_dir=cache)
-                badge = workspace.controls[0].content.controls[2]
-                self.assertFalse(badge.visible)  # hidden until the key source is known
                 asyncio.run(page.run_task.call_args.args[0]())  # load_connection
-                self.assertEqual(badge.visible, visible)
-
-    def test_connection_saves_key_outside_backups_and_removes_it(self):
-        with TemporaryDirectory() as cache, patch.dict("os.environ", {"SRIYA_PROVIDER_API_KEY": ""}):
-            page, workspace = build(cache_dir=cache)
-            badge = workspace.controls[0].content.controls[2]
-            badge.on_click(None)
-            dialog = page.show_dialog.call_args.args[0]
-            field = dialog.content.controls[1]
-            remove, _, save = dialog.actions
-
-            field.value = "not a key!"
-            asyncio.run(save.on_click(None))
-            self.assertFalse((Path(cache) / "sriya-provider-key").exists())
-            self.assertTrue(dialog.content.controls[2].value)
-
-            field.value = "sk-test_" + "a" * 40
-            asyncio.run(save.on_click(None))
-            saved = Path(cache) / "sriya-provider-key"
-            self.assertEqual(saved.read_text(encoding="utf-8"), "sk-test_" + "a" * 40)
-            self.assertEqual(badge.content.controls[1].value, "Agent on")
-
-            asyncio.run(remove.on_click(None))
-            self.assertFalse(saved.exists())
-            self.assertEqual(badge.content.controls[1].value, "Connect")
+                words = shown_text(workspace)
+                for hidden in ("Connect", "Agent on", "Agent connection"):
+                    self.assertNotIn(hidden, words)
+                self.assertFalse(any(isinstance(c, ft.AlertDialog) for c in walk(workspace)))
+                page.show_dialog.assert_not_called()
 
     def test_home_and_form_text_matches_android(self):
         android_page, android = build(platform=ft.PagePlatform.ANDROID, module=__import__("main"))
