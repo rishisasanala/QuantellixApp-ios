@@ -396,7 +396,9 @@ def main(page: ft.Page):
             else:
                 filename = "sriya-dashboard.pdf"
                 sections = {name: result for name, result in results.items() if name != "Agentic Summary"}
-            await save_export(filename, lambda: dashboard_pdf(sections))
+            views = {name: result_view(name, payload, solution_code=solution_code)
+                     for name, payload in sections.items()}
+            await save_export(filename, lambda: dashboard_pdf(views))
 
         async def export_csv(_):
             await save_export("sriya-master-dataset.csv", csv_path.read_bytes)
@@ -445,12 +447,12 @@ def main(page: ft.Page):
         current_step = None
         code = selection["badge"] if selection else "C1"
         solution_name = selection["display_name"] if selection else f"Improving {target.value}"
-        selected_solution = f"{code}({solution_name})"
+        solution_label = f"{code}({solution_name})"
         steps = {
             1: ("Validating and Cleaning Dataset", "Data Cleaning is Completed"),
             2: ("Preprocessing Dataset", "Data Preprocessing is Completed"),
             3: ("Generating EDA Report", "EDA report is ready. You can download it once the analysis is complete"),
-            4: (f"{selected_solution} is running", f"{selected_solution} is Completed"),
+            4: (f"{solution_label} is running", f"{solution_label} is Completed"),
             5: ("Agentic Summary is Generating", "Agentic Summary is Completed"),
         }
 
