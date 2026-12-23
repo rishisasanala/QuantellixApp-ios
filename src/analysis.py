@@ -263,6 +263,8 @@ def run_sell(path: Path, code: str, *, target: str | None = None, direction: str
             "Explore": {
                 f"Scenario {item['level']}": {
                     "Title": item.get("title"),
+                    "Recommended": True if item.get("is_recommended") else None,
+                    "Proposal Source": {"llm": "AI-generated proposal", "template": "Template fallback proposal"}.get(item.get("generation_source")),
                     "Horizon": item.get("horizon"),
                     "Owner": item.get("owner"),
                     "Steps": item.get("bullets"),
@@ -272,6 +274,7 @@ def run_sell(path: Path, code: str, *, target: str | None = None, direction: str
                             ("recovery", "Projected Recovery"),
                             ("effort_cost", "Effort / Cost" if code == "C1" else "Effort / Capex"),
                             ("timeline", "Implementation"),
+                            ("confidence", "AI Feasibility"),
                         )
                         if (item.get("trade_offs") or {}).get(key)
                     },
