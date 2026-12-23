@@ -322,6 +322,17 @@ class AppTests(ServerCase):
 
         asyncio.run(scenario())
 
+    def test_waits_for_the_web_view_at_start(self):
+        app = self.app(SELL2SHIP_URL=self.base)
+        app.web.load_request.side_effect = [RuntimeError("not built yet"), None]
+
+        async def scenario():
+            await app.run_pending()
+            self.assertEqual(app.loaded_urls(), [self.base + "/portal/?app_shell=1"] * 2)
+            self.assertFalse(app.connect_view.visible)
+
+        asyncio.run(scenario())
+
     def test_asks_for_the_address_when_no_server_answers(self):
         app = self.app(SELL2SHIP_URL=f"http://127.0.0.1:{free_port()}")
 
@@ -440,9 +451,14 @@ class AppTests(ServerCase):
             await app.web.on_page_ended(SimpleNamespace(data=self.base + "/portal/workspace/"))
             upload = next(i for i in app.bar() if i.tooltip == "Upload CSV/Excel dataset")
             task = asyncio.create_task(upload.on_click(None))
-            await asyncio.sleep(0.05)
+            chatbot = self.base + "/portal/chatbot?app_shell=1"
+            for _ in range(200):  # up to 10 s on a busy machine
+                if app.loaded_urls() and app.loaded_urls()[-1] == chatbot:
+                    break
+                await asyncio.sleep(0.05)
             # Not on the Chatbot: it is opened first, then the file is attached there.
-            self.assertEqual(app.loaded_urls()[-1], self.base + "/portal/chatbot?app_shell=1")
+            self.assertEqual(app.loaded_urls()[-1], chatbot)
+            self.assertFalse(task.done())  # waiting for the Chatbot page to load
             await app.web.on_page_ended(SimpleNamespace(data=self.base + "/portal/chatbot?app_shell=1"))
             await task
             calls = [s for s in app.scripts() if s.startswith("window.__s2s")]

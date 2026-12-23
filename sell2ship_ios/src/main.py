@@ -519,10 +519,17 @@ def main(page: ft.Page):
         state["url"] = target
         connect_view.visible = False
         page.update()
-        try:
-            await web.load_request(target)
-        except Exception as exc:
-            show_connect(f"Could not open {target}: {exc}")
+        # Right after the app starts, the web view may not be ready for its
+        # first page yet: give it a moment instead of reporting an error.
+        for attempt in range(6):
+            try:
+                await web.load_request(target)
+                return
+            except Exception as exc:
+                error = exc
+                await asyncio.sleep(0.5)
+        _log(f"LOAD failed {error!r}")
+        show_connect(f"Could not open {target}: {error}")
 
     async def navigate_to(path: str) -> None:
         if not state["base"]:
