@@ -6,7 +6,7 @@ The iOS app is built from the same Flet project as the Android APK. Analysis, ex
 |---|---|
 | `src/main_ios.py` | iOS entry point. It is a copy of `src/main.py` with each change marked `iOS:` |
 | `src/presentation_ios.py` | iOS visual design ("Aurora"): same result data as `presentation.py`, new look |
-| `src/assets/splash_ios.png` | iOS splash screen (same artwork as Android) |
+| (no splash image) | The loading screen shows the app icon (`src/assets/icon.png`) on dark blue, as on Android |
 | `tools/build_ios.sh` | Build script for macOS |
 | `tests/test_ios.py` | Tests for the iOS entry point |
 

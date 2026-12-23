@@ -104,7 +104,7 @@ COMMON=(
   --module-name main_ios
   --bundle-id "$BUNDLE_ID"
   --product SriyaAI
-  --splash-color "#F3F6FB"
+  --splash-color "#12284B" --splash-dark-color "#12284B"  # as Android: the app icon on dark blue
   --info-plist "ITSAppUsesNonExemptEncryption=false" "UIFileSharingEnabled=true" "LSSupportsOpeningDocumentsInPlace=true"
 )
 
