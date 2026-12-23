@@ -22,7 +22,7 @@ The bottom bar matches Android: Back, Workspace, Market, Chatbot, Account, Uploa
 | | |
 |---|---|
 | Server address | In the iOS Simulator the app finds the server on the Mac by itself (`127.0.0.1:8000`). On an iPhone you type the computer's Wi-Fi address once, and the app keeps it. |
-| Fits the iPhone screen | `src/ios_bridge.js` runs in every page: it lays the page out at the phone's width and fits grids, cards, tables, charts and long words to the screen. No text runs past the right edge. Wide tables with many columns scroll sideways inside their card. |
+| Fits the iPhone screen | `src/ios_bridge.js` runs in every page: it lays the page out at the phone's width and fits grids, cards, tables, charts and long words to the screen. No text runs past the right edge. Wide tables with many columns scroll sideways inside their card. The same happens inside the frames that hold the Marketplace sample dashboards, and each frame grows to show its whole dashboard. A text the phone would cut short with "…" (such as a long dataset name) is shown in full on two lines. |
 | Datasets | The Chatbot's attach button and Upload in the bottom bar both open the iOS file picker (CSV, XLSX, XLS, up to 50 MB). |
 | Downloads | EDA PDF, Master Dataset CSV, solution PDFs and sanity-check Excel files open the iOS share sheet: Save to Files, AirDrop, Mail, Numbers and so on. The EDA report's "Download as PDF" button gets the server's PDF of the report, because iOS web views cannot print. |
 | Other sites | Help links and mail links open in Safari or Mail. |
@@ -36,7 +36,8 @@ These checks ran in WebKit (Safari's engine) at iPhone 13 mini (375 px) and iPho
 
 - **Page width.** The workspace, marketplace, chatbot, account, dashboard, EDA report, agentic
   summary and sample dashboard pages are all exactly the phone's width, at scale 1, with
-  nothing past the right edge.
+  nothing past the right edge. All 26 Marketplace samples were checked, including the
+  dashboards inside their frames.
 - **EDA report before the fix.** It was laid out 980 px wide and shrunk to 0.38, so its text was
   about 4 px.
 - **A full chatbot run with the script in the page.** C1, `sample_ecommerce.csv`, target

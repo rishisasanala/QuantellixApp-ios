@@ -5,7 +5,8 @@
  *   1. lays the page out at the phone's width (iOS draws pages without a
  *      viewport tag 980 px wide and shrinks them, so the text becomes tiny);
  *   2. fits wide grids, cards, tables, charts and long words to the screen,
- *      so no text is cut off at the right edge;
+ *      so no text is cut off at the right edge (also in the frames the
+ *      Marketplace samples show their dashboards in);
  *   3. passes downloads (PDF, CSV, Excel) to the app, which opens the iOS
  *      share sheet (Save to Files, AirDrop, Mail, Numbers, ...);
  *   4. opens links to other sites, mail and new windows outside the app;
@@ -36,6 +37,26 @@
   }
 
   /* ---- 1. Phone width ---------------------------------------------------- */
+  // The rules the fitting below uses; added to the page and to its frames.
+  function addStyle(doc) {
+    var head = doc.head || doc.getElementsByTagName("head")[0];
+    if (!head || doc.getElementById("s2s-ios-style")) return;
+    var style = doc.createElement("style");
+    style.id = "s2s-ios-style";
+    style.textContent =
+      "html{-webkit-text-size-adjust:100%;text-size-adjust:100%}" +
+      "@media (max-width:" + PHONE_MAX_WIDTH + "px){" +
+      "html,body{overflow-x:hidden}" +
+      "img,video,canvas{max-width:100%}" +
+      "img{height:auto}" +
+      "pre,code{white-space:pre-wrap;overflow-wrap:anywhere}" +
+      // Closer cells; text wraps between words, numbers stay whole.
+      ".s2s-ios-tight th,.s2s-ios-tight td{padding-left:6px!important;padding-right:6px!important;white-space:normal!important;overflow-wrap:break-word}" +
+      ".s2s-ios-scroll-x{display:block!important;max-width:100%!important;overflow-x:auto!important;-webkit-overflow-scrolling:touch}" +
+      "}";
+    head.appendChild(style);
+  }
+
   function ensureViewport() {
     var head = D.head || D.getElementsByTagName("head")[0];
     if (!head) return false;
@@ -49,22 +70,7 @@
         try { W.dispatchEvent(new Event("resize")); } catch (e) {}
       }, 50);
     }
-    if (!D.getElementById("s2s-ios-style")) {
-      var style = D.createElement("style");
-      style.id = "s2s-ios-style";
-      style.textContent =
-        "html{-webkit-text-size-adjust:100%;text-size-adjust:100%}" +
-        "@media (max-width:" + PHONE_MAX_WIDTH + "px){" +
-        "html,body{overflow-x:hidden}" +
-        "img,video,canvas{max-width:100%}" +
-        "img{height:auto}" +
-        "pre,code{white-space:pre-wrap;overflow-wrap:anywhere}" +
-        // Closer cells; text wraps between words, numbers stay whole.
-        ".s2s-ios-tight th,.s2s-ios-tight td{padding-left:6px!important;padding-right:6px!important;white-space:normal!important;overflow-wrap:break-word}" +
-        ".s2s-ios-scroll-x{display:block!important;max-width:100%!important;overflow-x:auto!important;-webkit-overflow-scrolling:touch}" +
-        "}";
-      head.appendChild(style);
-    }
+    addStyle(D);
     return true;
   }
 
@@ -82,15 +88,9 @@
     return 0;
   }
 
-  // Drawers, fixed bars and tables this script made scrollable are meant to
-  // be like that: leave them and everything inside them alone.
-  function leaveAlone(el) {
-    for (var p = el; p && p !== D.body && p !== D.documentElement; p = p.parentElement) {
-      if (p !== el && p.classList && p.classList.contains("s2s-ios-scroll-x")) return true;
-      var cs = W.getComputedStyle(p);
-      if (cs.position === "fixed" || cs.position === "sticky") return true;
-    }
-    return false;
+  // Text cut short with "..." because the phone is narrower than the desktop.
+  function cutShort(el, cs) {
+    return el.children.length === 0 && cs.textOverflow === "ellipsis" && el.scrollWidth > el.clientWidth + 1;
   }
 
   function isOuterSvg(el) {
@@ -106,108 +106,188 @@
     return total;
   }
 
-  function fitPass(vw) {
-    var changed = 0;
-    var all = D.body ? D.body.getElementsByTagName("*") : [];
-    var wide = [];
-    // Read everything first, then write: one layout per pass.
-    for (var i = 0; i < all.length; i++) {
-      var el = all[i];
-      if (el.namespaceURI !== "http://www.w3.org/1999/xhtml" && !isOuterSvg(el)) continue;
-      var r = el.getBoundingClientRect();
-      if (!r.width || !r.height) continue;
-      if (r.left >= vw - 1) continue; // wholly off to the right: a closed drawer
-      var cs = W.getComputedStyle(el);
-      var gridTooWide = (cs.display === "grid" || cs.display === "inline-grid") && trackTotal(cs) > el.clientWidth + 1;
-      // A box that fits, but whose single line of text runs past the screen.
-      var textRunsOff = r.right <= vw + 0.5 && cs.whiteSpace === "nowrap" && cs.overflowX === "visible" &&
-        r.left + el.scrollWidth > vw + 1 && el.children.length === 0;
-      if (r.right <= vw + 0.5 && !gridTooWide && !textRunsOff) continue;
-      wide.push([el, cs, gridTooWide]);
-    }
-    // Parents come before their children: fix the outermost element, then
-    // look at its children again in the next pass, after the new layout.
-    var fixedParent = null;
-    for (var j = 0; j < wide.length; j++) {
-      var item = wide[j];
-      var e = item[0];
-      var s = item[1];
-      if (fixedParent && fixedParent.contains(e)) continue;
-      if (leaveAlone(e)) continue;
-      var before = changed;
-      changed += fitOne(e, s, item[2], vw);
-      if (changed > before) fixedParent = e;
-    }
-    return changed;
-  }
-
-  function fitOne(e, s, gridTooWide, vw) {
-    var changed = 0;
-    var tag = e.tagName;
-    if (gridTooWide) {
-      // A grid whose columns are wider than the screen: one column, as phones show it.
-      return setImp(e, "grid-template-columns", "minmax(0, 1fr)");
-    }
-    if (isOuterSvg(e)) {
-      if (!e.getAttribute("viewBox")) return 0;
-      changed += setImp(e, "max-width", "100%");
-      return changed + setImp(e, "height", "auto");
-    }
-    if (tag === "TABLE") {
-      // Keep every column and value. First try closer cells with wrapping
-      // text; if the table still does not fit, it scrolls sideways in its card.
-      if (!e.classList.contains("s2s-ios-tight")) {
-        e.classList.add("s2s-ios-tight");
-        return 1;
+  // Fits one document to its width: the page, or a frame in it.
+  function makeFitter(W, D) {
+    // Drawers, fixed bars and tables this script made scrollable are meant to
+    // be like that: leave them and everything inside them alone.
+    function leaveAlone(el) {
+      for (var p = el; p && p !== D.body && p !== D.documentElement; p = p.parentElement) {
+        if (p !== el && p.classList && p.classList.contains("s2s-ios-scroll-x")) return true;
+        var cs = W.getComputedStyle(p);
+        if (cs.position === "fixed" || cs.position === "sticky") return true;
       }
-      if (e.classList.contains("s2s-ios-scroll-x")) return 0;
-      e.classList.add("s2s-ios-scroll-x");
-      return 1;
+      return false;
     }
-    if (tag === "IMG" || tag === "CANVAS" || tag === "VIDEO" || tag === "IFRAME") {
-      changed += setImp(e, "max-width", "100%");
-      if (tag === "IMG") changed += setImp(e, "height", "auto");
+
+    function fitPass(vw) {
+      var changed = 0;
+      var all = D.body ? D.body.getElementsByTagName("*") : [];
+      var wide = [];
+      // Read everything first, then write: one layout per pass.
+      for (var i = 0; i < all.length; i++) {
+        var el = all[i];
+        if (el.namespaceURI !== "http://www.w3.org/1999/xhtml" && !isOuterSvg(el)) continue;
+        var r = el.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        if (r.left >= vw - 1) continue; // wholly off to the right: a closed drawer
+        var cs = W.getComputedStyle(el);
+        var gridTooWide = (cs.display === "grid" || cs.display === "inline-grid") && trackTotal(cs) > el.clientWidth + 1;
+        // A box that fits, but whose single line of text runs past the screen.
+        var textRunsOff = r.right <= vw + 0.5 && cs.whiteSpace === "nowrap" && cs.overflowX === "visible" &&
+          r.left + el.scrollWidth > vw + 1 && el.children.length === 0;
+        if (r.right <= vw + 0.5 && !gridTooWide && !textRunsOff && !cutShort(el, cs)) continue;
+        wide.push([el, cs, gridTooWide]);
+      }
+      // Parents come before their children: fix the outermost element, then
+      // look at its children again in the next pass, after the new layout.
+      var fixedParent = null;
+      for (var j = 0; j < wide.length; j++) {
+        var item = wide[j];
+        var e = item[0];
+        var s = item[1];
+        if (fixedParent && fixedParent.contains(e)) continue;
+        if (leaveAlone(e)) continue;
+        var before = changed;
+        changed += fitOne(e, s, item[2], vw);
+        if (changed > before) fixedParent = e;
+      }
       return changed;
     }
-    if (tag === "PRE") {
-      changed += setImp(e, "white-space", "pre-wrap");
+
+    function fitOne(e, s, gridTooWide, vw) {
+      var changed = 0;
+      var tag = e.tagName;
+      if (gridTooWide) {
+        // A grid whose columns are wider than the screen: one column, as phones show it.
+        return setImp(e, "grid-template-columns", "minmax(0, 1fr)");
+      }
+      if (isOuterSvg(e)) {
+        if (!e.getAttribute("viewBox")) return 0;
+        changed += setImp(e, "max-width", "100%");
+        return changed + setImp(e, "height", "auto");
+      }
+      if (tag === "TABLE") {
+        // Keep every column and value. First try closer cells with wrapping
+        // text; if the table still does not fit, it scrolls sideways in its card.
+        if (!e.classList.contains("s2s-ios-tight")) {
+          e.classList.add("s2s-ios-tight");
+          return 1;
+        }
+        if (e.classList.contains("s2s-ios-scroll-x")) return 0;
+        e.classList.add("s2s-ios-scroll-x");
+        return 1;
+      }
+      if (tag === "IMG" || tag === "CANVAS" || tag === "VIDEO" || tag === "IFRAME") {
+        changed += setImp(e, "max-width", "100%");
+        if (tag === "IMG") changed += setImp(e, "height", "auto");
+        return changed;
+      }
+      if (tag === "PRE") {
+        changed += setImp(e, "white-space", "pre-wrap");
+        return changed + setImp(e, "overflow-wrap", "anywhere");
+      }
+      if (cutShort(e, s)) {
+        // Shown in full on the desktop: here on more lines.
+        changed += setImp(e, "white-space", "normal");
+        changed += setImp(e, "overflow-wrap", "anywhere");
+        return changed + setImp(e, "text-overflow", "clip");
+      }
+      var r = e.getBoundingClientRect();
+      if (r.right <= vw + 0.5) {
+        // The box fits but its text runs on past the screen on one line.
+        changed += setImp(e, "white-space", "normal");
+        return changed + setImp(e, "overflow-wrap", "anywhere");
+      }
+      var parent = e.parentElement;
+      if (parent && parent !== D.body) {
+        var ps = W.getComputedStyle(parent);
+        if ((ps.display === "flex" || ps.display === "inline-flex") && ps.flexWrap === "nowrap" && ps.flexDirection.indexOf("row") === 0) {
+          changed += setImp(parent, "flex-wrap", "wrap");
+        }
+      }
+      // Anything else: no wider than its container, and long words wrap.
+      changed += setImp(e, "max-width", "100%");
+      changed += setImp(e, "min-width", "0");
+      changed += setImp(e, "box-sizing", "border-box");
+      if (s.whiteSpace === "nowrap" && r.width > vw) changed += setImp(e, "white-space", "normal");
       return changed + setImp(e, "overflow-wrap", "anywhere");
     }
-    var r = e.getBoundingClientRect();
-    if (r.right <= vw + 0.5) {
-      // The box fits but its text runs on past the screen on one line.
-      changed += setImp(e, "white-space", "normal");
-      return changed + setImp(e, "overflow-wrap", "anywhere");
-    }
-    var parent = e.parentElement;
-    if (parent && parent !== D.body) {
-      var ps = W.getComputedStyle(parent);
-      if ((ps.display === "flex" || ps.display === "inline-flex") && ps.flexWrap === "nowrap" && ps.flexDirection.indexOf("row") === 0) {
-        changed += setImp(parent, "flex-wrap", "wrap");
+
+    var fitting = false;
+    return function fit() {
+      if (fitting || !D.body) return;
+      var vw = D.documentElement.clientWidth || W.innerWidth;
+      if (!vw || vw > PHONE_MAX_WIDTH) return;
+      fitting = true;
+      try {
+        for (var pass = 0; pass < 5; pass++) {
+          if (!fitPass(vw)) break;
+        }
+      } catch (e) {
+        // never break the page
+      } finally {
+        fitting = false;
+      }
+    };
+  }
+  var fitPage = makeFitter(W, D);
+
+  /* Frames. The Marketplace samples show their dashboards in a frame of the
+   * page: fit those too (a frame from another site cannot be reached). */
+  function hasNewContent(records) {
+    for (var i = 0; i < records.length; i++) {
+      var added = records[i].addedNodes;
+      for (var k = 0; k < added.length; k++) {
+        var n = added[k];
+        if (n.nodeType === 1 && (n.id === "s2s-ios-style" || n.localName === "meta")) continue;
+        return true;
       }
     }
-    // Anything else: no wider than its container, and long words wrap.
-    changed += setImp(e, "max-width", "100%");
-    changed += setImp(e, "min-width", "0");
-    changed += setImp(e, "box-sizing", "border-box");
-    if (s.whiteSpace === "nowrap" && r.width > vw) changed += setImp(e, "white-space", "normal");
-    return changed + setImp(e, "overflow-wrap", "anywhere");
+    return false;
   }
 
-  var fitting = false;
-  function fit() {
-    if (fitting || !D.body) return;
-    var vw = D.documentElement.clientWidth || W.innerWidth;
-    if (!vw || vw > PHONE_MAX_WIDTH) return;
-    fitting = true;
+  // Chat messages, dashboards and charts arrive after a page has loaded.
+  function watchDocument(doc) {
     try {
-      for (var pass = 0; pass < 5; pass++) {
-        if (!fitPass(vw)) break;
+      new MutationObserver(function (records) {
+        if (hasNewContent(records)) refit(300);
+      }).observe(doc.documentElement, { childList: true, subtree: true });
+    } catch (e) {}
+  }
+
+  // The sample pages make their frame as tall as its content and hide the
+  // frame's own scrolling. Fitting can make the content taller: the frame
+  // grows with it, or the end of the dashboard would be cut off.
+  function growFrame(frame, fd, state) {
+    if (!frame.style.height || fd.documentElement.style.overflow !== "hidden") return;
+    var need = Math.max(fd.documentElement.scrollHeight, fd.body.scrollHeight);
+    if (need > px(frame.style.height) + 1 && state.grown < 20) {
+      state.grown++;
+      frame.style.height = need + "px";
+    }
+  }
+
+  function fitFrames(doc, depth) {
+    var frames = doc.getElementsByTagName("iframe");
+    for (var i = 0; i < frames.length; i++) {
+      var frame = frames[i];
+      if (!frame.__s2sIosSeen) {
+        frame.__s2sIosSeen = true;
+        frame.addEventListener("load", function () { refit(50); });
       }
-    } catch (e) {
-      // never break the page
-    } finally {
-      fitting = false;
+      var fd = null;
+      try { fd = frame.contentDocument; } catch (e) {}
+      var fw = fd && frame.contentWindow;
+      if (!fw || !fd.body) continue;
+      var state = fw.__s2sIosFrame;
+      if (!state || state.doc !== fd) {
+        state = fw.__s2sIosFrame = { doc: fd, fit: makeFitter(fw, fd), grown: 0 };
+        watchDocument(fd);
+      }
+      addStyle(fd);
+      state.fit();
+      growFrame(frame, fd, state);
+      if (depth < 3) fitFrames(fd, depth + 1);
     }
   }
 
@@ -217,7 +297,11 @@
     fitTimer = setTimeout(function () {
       fitTimer = null;
       ensureViewport();
-      fit();
+      fitPage();
+      var vw = D.documentElement.clientWidth || W.innerWidth;
+      if (vw && vw <= PHONE_MAX_WIDTH) {
+        try { fitFrames(D, 1); } catch (e) {}
+      }
     }, delay === undefined ? 250 : delay);
   }
   W.__s2sIosRefit = function () { refit(0); };
@@ -524,19 +608,6 @@
   W.addEventListener("load", function () { refit(100); });
   W.addEventListener("resize", function () { refit(200); });
   W.addEventListener("orientationchange", function () { refit(300); });
-  // Chat messages, dashboards and charts arrive after the page has loaded.
-  try {
-    new MutationObserver(function (records) {
-      for (var i = 0; i < records.length; i++) {
-        var added = records[i].addedNodes;
-        for (var k = 0; k < added.length; k++) {
-          var n = added[k];
-          if (n.nodeType === 1 && (n.id === "s2s-ios-style" || n.localName === "meta")) continue;
-          refit(300);
-          return;
-        }
-      }
-    }).observe(D.documentElement, { childList: true, subtree: true });
-  } catch (e) {}
+  watchDocument(D);
   send({ t: "ready", url: W.location.href });
 })();

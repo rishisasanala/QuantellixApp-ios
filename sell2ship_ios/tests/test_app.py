@@ -192,6 +192,16 @@ class BridgeScriptTests(TestCase):
         # Exit App stops the server on the computer: asked first.
         self.assertIn("/^\\/exit-app\\/?$/", BRIDGE)
 
+    def test_fits_the_frames_of_the_sample_dashboards(self):
+        # The Marketplace samples show their dashboards in a frame of the page,
+        # as tall as its content: the frame is fitted too, and grows with it.
+        self.assertIn("function makeFitter(W, D)", BRIDGE)
+        self.assertIn("fitFrames(D, 1)", BRIDGE)
+        self.assertIn("frame.contentDocument", BRIDGE)
+        self.assertIn('fd.documentElement.style.overflow !== "hidden"', BRIDGE)
+        # Text cut short with "..." on the phone is shown in full, as on the desktop.
+        self.assertIn('cs.textOverflow === "ellipsis"', BRIDGE)
+
     def test_downloads_match_the_portals_links(self):
         hints = re.search(r"var DOWNLOAD_HINTS = \[(.*?)\];", BRIDGE).group(1)
         for hint in ("/download", "/api/solution/pdf/", "sanity-check.xlsx", ".pdf", ".csv", ".xlsx"):
