@@ -119,6 +119,23 @@
       return false;
     }
 
+    // A block the page stacks on a phone (a column of flex items) that keeps
+    // a size meant as its width on the desktop (flex-basis in px) as its
+    // height, and so stands mostly empty: it takes its content's height.
+    function standsEmpty(el, cs, r) {
+      if (!/px$/.test(cs.flexBasis) || px(cs.flexBasis) < 48 || !el.firstElementChild) return false;
+      var p = el.parentElement;
+      if (!p) return false;
+      var ps = W.getComputedStyle(p);
+      if (ps.display.indexOf("flex") === -1 || ps.flexDirection.indexOf("column") !== 0) return false;
+      var bottom = r.top + px(cs.paddingTop);
+      for (var c = el.firstElementChild; c; c = c.nextElementSibling) {
+        var cr = c.getBoundingClientRect();
+        if (cr.height) bottom = Math.max(bottom, cr.bottom + px(W.getComputedStyle(c).marginBottom));
+      }
+      return r.bottom - px(cs.paddingBottom) - bottom > 48;
+    }
+
     function fitPass(vw) {
       var changed = 0;
       var all = D.body ? D.body.getElementsByTagName("*") : [];
@@ -135,8 +152,9 @@
         // A box that fits, but whose single line of text runs past the screen.
         var textRunsOff = r.right <= vw + 0.5 && cs.whiteSpace === "nowrap" && cs.overflowX === "visible" &&
           r.left + el.scrollWidth > vw + 1 && el.children.length === 0;
-        if (r.right <= vw + 0.5 && !gridTooWide && !textRunsOff && !cutShort(el, cs)) continue;
-        wide.push([el, cs, gridTooWide]);
+        var empty = standsEmpty(el, cs, r);
+        if (r.right <= vw + 0.5 && !gridTooWide && !textRunsOff && !cutShort(el, cs) && !empty) continue;
+        wide.push([el, cs, gridTooWide, empty]);
       }
       // Parents come before their children: fix the outermost element, then
       // look at its children again in the next pass, after the new layout.
@@ -148,15 +166,16 @@
         if (fixedParent && fixedParent.contains(e)) continue;
         if (leaveAlone(e)) continue;
         var before = changed;
-        changed += fitOne(e, s, item[2], vw);
+        changed += fitOne(e, s, item[2], vw, item[3]);
         if (changed > before) fixedParent = e;
       }
       return changed;
     }
 
-    function fitOne(e, s, gridTooWide, vw) {
+    function fitOne(e, s, gridTooWide, vw, empty) {
       var changed = 0;
       var tag = e.tagName;
+      if (empty) return setImp(e, "flex-basis", "auto");
       if (gridTooWide) {
         // A grid whose columns are wider than the screen: one column, as phones show it.
         return setImp(e, "grid-template-columns", "minmax(0, 1fr)");

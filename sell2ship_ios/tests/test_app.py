@@ -202,6 +202,13 @@ class BridgeScriptTests(TestCase):
         # Text cut short with "..." on the phone is shown in full, as on the desktop.
         self.assertIn('cs.textOverflow === "ellipsis"', BRIDGE)
 
+    def test_stacked_blocks_take_their_contents_height(self):
+        # The Agentic Summary header stacks on a phone; its blocks keep their
+        # desktop widths (flex-basis 360px, 460px) as heights, mostly empty.
+        self.assertIn("function standsEmpty(el, cs, r)", BRIDGE)
+        self.assertIn('ps.flexDirection.indexOf("column") !== 0', BRIDGE)
+        self.assertIn('if (empty) return setImp(e, "flex-basis", "auto");', BRIDGE)
+
     def test_downloads_match_the_portals_links(self):
         hints = re.search(r"var DOWNLOAD_HINTS = \[(.*?)\];", BRIDGE).group(1)
         for hint in ("/download", "/api/solution/pdf/", "sanity-check.xlsx", ".pdf", ".csv", ".xlsx"):
