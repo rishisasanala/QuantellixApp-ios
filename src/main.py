@@ -446,7 +446,11 @@ def main(page: ft.Page):
         last_stage = None
         current_step = None
         code = selection["badge"] if selection else "C1"
-        solution_name = selection["display_name"] if selection else f"Improving {target.value}"
+        if selection:
+            solution_name = selection["display_name"]
+        else:
+            action = "Reducing" if direction.value == "Decrease" else "Improving"
+            solution_name = f"{action} {target.value}"
         solution_label = f"{code}({solution_name})"
         steps = {
             1: ("Validating and Cleaning Dataset", "Data Cleaning is Completed"),
