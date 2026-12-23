@@ -51,6 +51,12 @@ PREF_KEY = "sell2ship_server_url"
 SIMULATOR_URL = "http://127.0.0.1:8000"
 SERVER_PORT = 8000
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # the portal accepts up to 50 MB
+# When the app starts, the web view opens its own blank first page; a page
+# asked for before that would be replaced by it. Seconds to wait for it:
+FIRST_PAGE_WAIT = 5.0
+# A page that has not started to load after this many seconds (the web view
+# still shows its blank first page) is asked for again, twice at most.
+LOAD_CHECK_AFTER = 4.0
 BRIDGE_TAG = "__S2S_IOS__:"
 BRIDGE_JS = Path(__file__).with_name("ios_bridge.js").read_text(encoding="utf-8")
 
@@ -290,8 +296,11 @@ def main(page: ft.Page):
         "picking": False,
         "checking": False,
         "progress_step": 0,
+        "wanted": "",  # the page the app last asked for
+        "web_url": "",  # the page the web view last reported
     }
     page_ready = asyncio.Event()
+    web_ready = asyncio.Event()  # the web view has opened its first page
     assembler = FileAssembler()
 
     picker = ft.FilePicker()
@@ -315,6 +324,8 @@ def main(page: ft.Page):
         )
 
     async def inject() -> None:
+        if not state["url"].startswith(("http://", "https://")):
+            return  # the web view's blank first page
         try:
             await web.run_javascript(BRIDGE_JS)
         except Exception:
@@ -431,7 +442,12 @@ def main(page: ft.Page):
             page.update()
 
     # ---- web view events ----------------------------------------------------
+    def web_reports(url) -> None:
+        state["web_url"] = str(url or "")
+        web_ready.set()
+
     async def on_started(e) -> None:
+        web_reports(e.data)
         state["url"] = str(e.data or "")
         state["progress_step"] = 0
         progress.visible = True
@@ -449,6 +465,7 @@ def main(page: ft.Page):
             await inject()
 
     async def on_ended(e) -> None:
+        web_reports(e.data)
         state["url"] = str(e.data or state["url"])
         if state["url"].startswith(("http://", "https://")):
             state["loaded"] = True
@@ -458,12 +475,14 @@ def main(page: ft.Page):
         page_ready.set()
 
     async def on_url_change(e) -> None:
+        web_reports(e.data)
         state["url"] = str(e.data or state["url"])
         await inject()
 
     async def on_error(e) -> None:
         # A cancelled or replaced load also reports an error: only a server
         # that cannot be reached is a problem.
+        web_ready.set()
         if state["checking"]:
             return
         state["checking"] = True
@@ -517,19 +536,42 @@ def main(page: ft.Page):
     async def load(path: str | None = None) -> None:
         target = build_url(state["base"], path)
         state["url"] = target
+        state["wanted"] = target
         connect_view.visible = False
         page.update()
+        # The web view opens its own blank first page when the app starts. A
+        # page asked for before that would be replaced by it, so wait for it.
+        if not web_ready.is_set():
+            try:
+                await asyncio.wait_for(web_ready.wait(), timeout=FIRST_PAGE_WAIT)
+            except asyncio.TimeoutError:
+                pass
         # Right after the app starts, the web view may not be ready for its
         # first page yet: give it a moment instead of reporting an error.
         for attempt in range(6):
             try:
                 await web.load_request(target)
+                page.run_task(check_started, target)
                 return
             except Exception as exc:
                 error = exc
                 await asyncio.sleep(0.5)
         _log(f"LOAD failed {error!r}")
         show_connect(f"Could not open {target}: {error}")
+
+    async def check_started(target: str) -> None:
+        # Still on the web view's blank first page: ask for the page again.
+        for _ in range(2):
+            await asyncio.sleep(LOAD_CHECK_AFTER)
+            if state["wanted"] != target or connect_view.visible:
+                return  # another page was asked for, or the server is gone
+            if state["web_url"].startswith(("http://", "https://")):
+                return
+            _log(f"LOAD again {target} (the web view shows {state['web_url'] or 'nothing'})")
+            try:
+                await web.load_request(target)
+            except Exception:
+                pass
 
     async def navigate_to(path: str) -> None:
         if not state["base"]:

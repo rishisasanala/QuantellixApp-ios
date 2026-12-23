@@ -70,8 +70,8 @@ def main(layout_path: str, log_path: str) -> int:
         problems.append("With no server running, the app did not show its connection screen.")
     if "CONNECTED http://127.0.0.1:8000" not in log:
         problems.append("The app did not connect to the server at 127.0.0.1:8000.")
-    if "READY " not in log:
-        problems.append("No page reported that the iOS script was running.")
+    if "READY http://127.0.0.1:8000/" not in log:
+        problems.append("No portal page reported that the iOS script was running.")
     for name in FILES:
         if f"FILE {name} " not in log:
             problems.append(f"{name} did not reach the share sheet.")

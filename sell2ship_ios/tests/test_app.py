@@ -255,8 +255,14 @@ class App:
         self.prefs.get = AsyncMock(return_value=None)
         self.prefs.set = AsyncMock(return_value=True)
         env = {"SELL2SHIP_URL": "", "SIMULATOR_UDID": "", "SIMULATOR_DEVICE_NAME": "", **(env or {})}
-        self._env = patch.dict(os.environ, env)
-        self._env.start()
+        self._patches = [
+            patch.dict(os.environ, env),
+            # no real web view here: short waits for its first page and checks
+            patch.object(main, "FIRST_PAGE_WAIT", 0.05),
+            patch.object(main, "LOAD_CHECK_AFTER", 0.05),
+        ]
+        for p in self._patches:
+            p.start()
         with patch.object(main.ft, "FilePicker", return_value=self.picker), \
                 patch.object(main.ft, "Share", return_value=self.share), \
                 patch.object(main.ft, "UrlLauncher", return_value=self.launcher), \
@@ -264,7 +270,7 @@ class App:
             main.main(self.page)
         self.root = self.page.add.call_args.args[0]
         self.web = next(c for c in walk(self.root) if isinstance(c, fwv.WebView))
-        self.web.load_request = AsyncMock()
+        self.web.load_request = AsyncMock(side_effect=self.web_opens)
         self.web.run_javascript = AsyncMock()
         self.web.can_go_back = AsyncMock(return_value=False)
         self.web.go_back = AsyncMock()
@@ -272,7 +278,12 @@ class App:
         self.connect_view = stack.controls[1]
 
     def close(self):
-        self._env.stop()
+        for p in reversed(self._patches):
+            p.stop()
+
+    async def web_opens(self, url, *args, **kwargs):
+        # As the web view does: it reports the page it starts to load.
+        await self.web.on_page_started(SimpleNamespace(data=url))
 
     def _run_task(self, func, *args):
         try:
@@ -334,11 +345,57 @@ class AppTests(ServerCase):
 
     def test_waits_for_the_web_view_at_start(self):
         app = self.app(SELL2SHIP_URL=self.base)
-        app.web.load_request.side_effect = [RuntimeError("not built yet"), None]
+        calls = []
+
+        async def not_built_at_first(url, *args, **kwargs):
+            calls.append(url)
+            if len(calls) == 1:
+                raise RuntimeError("not built yet")
+            await app.web_opens(url)
+
+        app.web.load_request.side_effect = not_built_at_first
 
         async def scenario():
             await app.run_pending()
             self.assertEqual(app.loaded_urls(), [self.base + "/portal/?app_shell=1"] * 2)
+            self.assertFalse(app.connect_view.visible)
+
+        asyncio.run(scenario())
+
+    def test_first_page_waits_for_the_web_views_own(self):
+        # The web view opens a blank first page when the app starts; the
+        # portal is asked for after that, or the blank page would replace it.
+        app = self.app(SELL2SHIP_URL=self.base)
+
+        async def scenario():
+            with patch.object(main, "FIRST_PAGE_WAIT", 30.0):
+                boot = asyncio.ensure_future(app.run_pending())
+                for _ in range(100):  # the server check runs first
+                    await asyncio.sleep(0.02)
+                self.assertEqual(app.loaded_urls(), [])
+                await app.web.on_page_started(SimpleNamespace(data="about:blank"))
+                await asyncio.wait_for(boot, 10)
+            self.assertEqual(app.loaded_urls(), [self.base + "/portal/?app_shell=1"])
+            self.assertFalse(app.connect_view.visible)
+
+        asyncio.run(scenario())
+
+    def test_page_replaced_by_the_blank_first_page_is_asked_again(self):
+        app = self.app(SELL2SHIP_URL=self.base)
+        portal = self.base + "/portal/?app_shell=1"
+        calls = []
+
+        async def replaced_once(url, *args, **kwargs):
+            calls.append(url)
+            await app.web_opens(url)
+            if len(calls) == 1:  # the blank first page comes after all
+                await app.web.on_page_started(SimpleNamespace(data="about:blank"))
+
+        app.web.load_request.side_effect = replaced_once
+
+        async def scenario():
+            await app.run_pending()
+            self.assertEqual(app.loaded_urls(), [portal, portal])
             self.assertFalse(app.connect_view.visible)
 
         asyncio.run(scenario())

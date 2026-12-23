@@ -156,7 +156,9 @@ jobs:
           python sell2ship_ios/ci/check_results.py "$LAYOUT" screenshots/app.log | tee screenshots/result.txt
           exit "${PIPESTATUS[0]}"
 
+      # Also when a check above failed: the app itself was built.
       - name: Upload the simulator app
+        if: ${{ !cancelled() && hashFiles('Sell2Ship-ios-simulator.zip') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: Sell2Ship-ios-simulator${{ inputs.suffix }}

@@ -8,7 +8,7 @@
 #           IOS_EXPORT_METHOD (default release-testing, i.e. Ad Hoc)
 #
 # The app holds no keys or secrets: models, texts and numbers come from the
-# Sell-2-Ship server (see MAC_TESTING.md).
+# Sell-2-Ship server (see README.md).
 set -euo pipefail
 
 TARGET="${1:-simulator}"
