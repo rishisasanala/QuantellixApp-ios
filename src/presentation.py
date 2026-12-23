@@ -74,6 +74,22 @@ def label(key):
     }.get(key, str(key).replace("_", " ").capitalize())
 
 
+_STAT_NUMBER = r"[+\-−]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+\-−]?\d+)?"
+_R_P = rf"r\s*=\s*{_STAT_NUMBER}\s*,\s*p\s*[=<≤]\s*{_STAT_NUMBER}"
+_PEARSON_SUMMARY = re.compile(
+    rf"Across [\d,]+ aligned rows, Pearson r\s*=\s*{_STAT_NUMBER},\s*"
+    rf"Spearman rho\s*=\s*{_STAT_NUMBER},\s*p\s*[=<≤]\s*{_STAT_NUMBER}\.\s*",
+    re.IGNORECASE,
+)
+_ANNOTATED_STATS = re.compile(
+    rf"\s*\(\s*{_R_P}\s*\)|"
+    rf"\bKruskal-Wallis p\s*[=<≤]\s*{_STAT_NUMBER}\s*,\s*|"
+    rf"\s*\(\s*(?:r\s*=|p\s*[=<≤])\s*{_STAT_NUMBER}\s*\)|"
+    rf"\b{_R_P}|(?:,\s*)?\b(?:r\s*=|p\s*[=<≤])\s*{_STAT_NUMBER}",
+    re.IGNORECASE,
+)
+
+
 def scalar(value):
     if value is None:
         return "Unavailable"
@@ -82,7 +98,8 @@ def scalar(value):
     if isinstance(value, float):
         return f"{value:,.4g}" if math.isfinite(value) else "Unavailable"
     if isinstance(value, str):
-        return re.sub(r"<[^>]+>", " ", value).strip()
+        text = re.sub(r"<[^>]+>", " ", value)
+        return _ANNOTATED_STATS.sub("", _PEARSON_SUMMARY.sub("", text)).strip()
     return str(value)
 
 

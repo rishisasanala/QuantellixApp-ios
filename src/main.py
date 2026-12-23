@@ -497,7 +497,7 @@ def main(page: ft.Page):
                                                  agent=agent, on_progress=report_progress, csv_path=csv_path)
             finish_stage()
             status.value = "Analysis complete"
-            chat_message("Your analysis is complete. Review the results or ask for an explanation of a finding.")
+            chat_message("Your analysis has been completed. Review the results or ask for an explanation of any finding")
             show_results(result, code)
         except ValueError as error:
             status.value = str(error)
