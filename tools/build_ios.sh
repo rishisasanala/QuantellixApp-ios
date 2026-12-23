@@ -71,21 +71,32 @@ if [[ "$TARGET" == simulator && "${SKIP_XGBOOST:-0}" != 1 ]]; then
     echo "$ROOT/src/xgboost exists (an Android XGBoost staging?). Remove it before an iOS build." >&2
     exit 1
   fi
-  if [[ ! -f "$XGB_DIR/lib/libxgboost.dylib" ]]; then
-    command -v cmake >/dev/null || { echo "cmake is needed to build XGBoost: brew install cmake (or SKIP_XGBOOST=1)." >&2; exit 1; }
+  build_xgboost() {
+    command -v cmake >/dev/null || { echo "cmake is missing (brew install cmake)." >&2; return 1; }
     echo "Building XGBoost $XGB_VERSION for the iOS Simulator ($(uname -m)). This takes a few minutes once." >&2
-    rm -rf "$XGB_DIR"
+    rm -rf "$XGB_DIR" &&
     git clone --quiet --depth 1 --branch "v$XGB_VERSION" --recurse-submodules --shallow-submodules \
-      https://github.com/dmlc/xgboost.git "$XGB_DIR"
+      https://github.com/dmlc/xgboost.git "$XGB_DIR" &&
     cmake -S "$XGB_DIR" -B "$XGB_DIR/build-ios" -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator \
       -DCMAKE_OSX_ARCHITECTURES="$(uname -m)" -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
-      -DUSE_OPENMP=OFF
-    cmake --build "$XGB_DIR/build-ios" --target xgboost -j "$(sysctl -n hw.ncpu)"
+      -DUSE_OPENMP=OFF &&
+    cmake --build "$XGB_DIR/build-ios" --target xgboost -j "$(sysctl -n hw.ncpu)" &&
+    test -f "$XGB_DIR/lib/libxgboost.dylib"
+  }
+  if [[ -f "$XGB_DIR/lib/libxgboost.dylib" ]] || build_xgboost; then
+    file "$XGB_DIR/lib/libxgboost.dylib" >&2 || true
+    # Staged only for flet build, then removed (src/xgboost is git-ignored).
+    trap "$CLEANUP; rm -rf \"\$ROOT/src/xgboost\"" EXIT
+    "$PYTHON" tools/package_ios_xgboost.py "$XGB_DIR" || {
+      rm -rf "$ROOT/src/xgboost"
+      echo "WARNING: XGBoost could not be staged; this app uses GradientBoosting." >&2
+    }
+  else
+    # The app still works; the engine uses GradientBoosting, as before.
+    rm -rf "$XGB_DIR"
+    echo "WARNING: XGBoost could not be built; this app uses GradientBoosting, so its Decision Tree weights differ from Android." >&2
   fi
-  # Staged only for flet build, then removed (src/xgboost is git-ignored).
-  trap "$CLEANUP; rm -rf \"\$ROOT/src/xgboost\"" EXIT
-  "$PYTHON" tools/package_ios_xgboost.py "$XGB_DIR"
 fi
 
 COMMON=(

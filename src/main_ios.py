@@ -24,6 +24,8 @@ import flet as ft
 
 from analysis import CATALOGUE, MAX_BYTES, TABS, UPLOAD_LIMIT_MESSAGE, match_target, read_dataset, run_other, run_sell, suggested_targets, target_profile
 from exporting import dashboard_pdf
+# iOS: PDFs are built from Android's result views, so exports match Android exactly.
+from presentation import result_view as report_view
 from sample_data import delivery_sample
 from narration import direct_agent
 # iOS: the same names as main.py imports, styled for iOS, plus the iOS components.
@@ -459,7 +461,9 @@ def main(page: ft.Page):
             else:
                 filename = "sriya-dashboard.pdf"
                 sections = {name: result for name, result in results.items() if name != "Agentic Summary"}
-            await save_export(filename, lambda: dashboard_pdf(sections))
+            views = {name: report_view(name, payload, solution_code=solution_code)
+                     for name, payload in sections.items()}
+            await save_export(filename, lambda: dashboard_pdf(views))
 
         async def export_csv(_):
             await save_export("sriya-master-dataset.csv", csv_path.read_bytes)
@@ -529,8 +533,6 @@ def main(page: ft.Page):
         current_step = None
         code = selection["badge"] if selection else "C1"
         solution_name = selection["display_name"] if selection else f"Improving {target.value}"
-        # Android names this selected_solution, which hides the selected_solution()
-        # function above and stops a Sell 2 Ship run. Same text, different name.
         solution_label = f"{code}({solution_name})"
         steps = {
             1: ("Validating and Cleaning Dataset", "Data Cleaning is Completed"),

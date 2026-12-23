@@ -244,6 +244,30 @@ def feature_rows(features, color):
     return card(ft.Column(rows, spacing=14))
 
 
+def scenario_trade_offs(trade_offs, *, recommended=False):
+    # Same rows, labels, values and colour rules as Android; iOS rounded box.
+    if not trade_offs:
+        return []
+    title = heading("Trade-Off Evaluation", 13)
+    rows = [
+        ft.Row([
+            ft.Text(label, color=MUTED, size=13, expand=2),
+            ft.Text(scalar(value), size=13, weight=ft.FontWeight.BOLD,
+                    color=(TEAL if recommended or label == "AI Feasibility" else PRIMARY)
+                    if label in {"Projected Recovery", "AI Feasibility"} else INK,
+                    text_align=ft.TextAlign.RIGHT, selectable=True, expand=3),
+        ], vertical_alignment=ft.CrossAxisAlignment.START)
+        for label, value in trade_offs.items()
+    ]
+    return [ft.Container(
+        content=ft.Column([
+            ft.Row([ft.Icon(ft.Icons.BALANCE, size=16, color=PRIMARY), title], spacing=6),
+            *rows,
+        ], spacing=8),
+        bgcolor=FILL, border=ft.Border.all(1, PRIMARY if recommended else LINE), border_radius=12, padding=12,
+    )]
+
+
 def agent_console(payload, solution_code=None):
     steps = (
         ("Deep Search", "Operational Anomaly Audit", ft.Icons.SEARCH, BLUE),
@@ -309,15 +333,14 @@ def agent_console(payload, solution_code=None):
             ]
         else:
             body = [
-                report_tile(name, subtitle=supporting(scalar(scenario.get("Title"))), controls=[
-                    *[supporting(scalar(scenario[key])) for key in ("Horizon",) if scenario.get(key)],
+                report_tile(f"{name} (Recommended)" if scenario.get("Recommended") else name,
+                            subtitle=supporting(scalar(scenario.get("Title"))), controls=[
+                    *[supporting(scalar(scenario[key])) for key in ("Horizon", "Proposal Source") if scenario.get(key)],
                     *([heading("Owner", 13), ft.Text(scalar(scenario["Owner"]), selectable=True)]
                       if scenario.get("Owner") else []),
                     *[ft.Text(f"• {scalar(step)}", selectable=True) for step in (scenario.get("Steps") or [])],
-                    *([heading("Trade-Off Evaluation", 13), *[
-                        ft.Text(f"{label}: {scalar(value)}", selectable=True)
-                        for label, value in scenario["Trade-Off Evaluation"].items()
-                    ]] if scenario.get("Trade-Off Evaluation") else []),
+                    *scenario_trade_offs(scenario.get("Trade-Off Evaluation") or {},
+                                         recommended=bool(scenario.get("Recommended"))),
                 ])
                 for name, scenario in sorted((findings or {}).items())
             ]

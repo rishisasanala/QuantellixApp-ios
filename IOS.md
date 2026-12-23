@@ -34,12 +34,12 @@ git diff --no-index src/main.py src/main_ios.py
 
 ### A. GitHub Actions
 
-`.github/workflows/ios.yml` runs on every push to `main`, `ios-app` or `mac-version`, and on demand from the **Actions** tab (**iOS build**, then **Run workflow**). It does the following:
+`.github/workflows/ios.yml` runs on every push to `main`, `ios-app` or `mac-version`, and on demand from the **Actions** tab (**iOS build**, then **Run workflow**). The steps are in `.github/workflows/ios-build.yml`. It builds on an Apple-chip Mac (`macos-15`); if GitHub has none free ("The job was not acquired by Runner"), it builds again on an Intel Mac (`macos-15-intel`), whose artifacts end in `-intel`. It does the following:
 
 1. Installs the dependencies from `pyproject.toml` and runs all tests.
-2. Runs `flet build ios-simulator`.
+2. Builds XGBoost 3.1.2 for the iOS Simulator (cached after the first run), then runs `flet build ios-simulator`.
 3. Boots an iPhone Simulator, installs and launches the app, and fails if the app crashes.
-4. Opens four screens and saves screenshots: `home`, `form` (Sell 2 Ship setup), `other` (Other target suggestions for the sample data) and `results` (the Sell 2 Ship sample analysis, which starts by itself as on Android). The app opens a screen when it is launched with `SRIYA_UI_SCENE`; this has no effect in normal use.
+4. Opens four screens and saves screenshots: `home`, `form` (Sell 2 Ship setup), `other` (Other target suggestions for the sample data) and `results` (Sell 2 Ship sample data with E4 chosen, then Run analysis). `results-log.txt` records `RESULT: ok` and `XGBOOST: 3.1.2`. The app opens a screen when it is launched with `SRIYA_UI_SCENE`; this has no effect in normal use.
 5. Uploads `SriyaAi-ios-simulator` (the zipped `.app`) and `SriyaAi-ios-screenshots`.
 
 The first run takes about 30–45 minutes because Flet downloads Flutter. Later runs use the cache. macOS minutes count 10× against the free private-repo allowance, so roughly 200 Mac minutes a month are free.

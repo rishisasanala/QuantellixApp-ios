@@ -206,6 +206,26 @@ class IOSAppTests(TestCase):
                 self.assertEqual(tab.content.color, "#FFFFFF")  # selected style
                 self.assertIsInstance(body.controls[0], ft.Container)
 
+        # Export as PDF builds the PDF from Android's views, as Android does, so the
+        # PDF has exactly Android's content.
+        self.assertIs(main_ios.report_view, presentation.result_view)
+        exported = []
+        real_pdf = main_ios.dashboard_pdf
+
+        def capture(views):
+            exported.append(views)
+            return real_pdf(views)
+
+        for index, expected in ((0, ["EDA"]), (TABS.index("Agentic Summary"), ["Agentic Summary"]),
+                                (TABS.index("Score"), [tab for tab in TABS if tab != "Agentic Summary"])):
+            tabs[index].on_click(None)
+            exported.clear()
+            with patch.object(main_ios, "dashboard_pdf", side_effect=capture):
+                asyncio.run(labelled(workspace, ft.CupertinoFilledButton, "Export as PDF").on_click(None))
+            with self.subTest(pdf=TABS[index]):
+                self.assertEqual(list(exported[0]), expected)
+                self.assertTrue(real_pdf(exported[0]).startswith(b"%PDF"))
+
     @skipUnless(SHELL, "requires the bundled shell")
     def test_other_flow_with_target_menu(self):
         """Other: the same searchable target menu as Android, then Increase, which runs the analysis."""

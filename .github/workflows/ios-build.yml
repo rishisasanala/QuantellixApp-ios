@@ -1,0 +1,156 @@
+# The iOS build itself: build the app, launch it in the iOS Simulator and take
+# screenshots. Called by ios.yml, which picks the Mac (runner) to use.
+name: iOS build steps
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+      suffix:
+        description: Added to the artifact names (e.g. -intel).
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 100
+    env:
+      BUNDLE_ID: com.sriyaai.app
+      FLET_CLI_LOG_FORMAT: github     # readable flet build logs in Actions
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      # Flet downloads the Flutter SDK on first build. Cache it between runs.
+      - name: Cache Flutter SDK
+        uses: actions/cache@v4
+        with:
+          path: ~/flutter
+          key: flutter-${{ runner.os }}-${{ runner.arch }}-flet-1.1.4
+
+      # XGBoost 3.1.2 built for the iOS Simulator by tools/build_ios.sh (as on Android).
+      - name: Cache XGBoost for the iOS Simulator
+        uses: actions/cache@v4
+        with:
+          path: .cache
+          key: xgboost-ios-sim-${{ runner.arch }}-3.1.2
+
+      - name: Install dependencies from pyproject.toml
+        run: |
+          python -m pip install --upgrade pip
+          python -c "import tomllib; print('\n'.join(tomllib.load(open('pyproject.toml','rb'))['project']['dependencies']))" > /tmp/requirements.txt
+          python -m pip install -r /tmp/requirements.txt
+
+      # Flet 1.1.4's plugins (device_info_plus 13.x) need the iOS 26 SDK, which
+      # ships with Xcode 26. The runner defaults to an older Xcode.
+      - name: Select the newest Xcode (26 or later)
+        run: |
+          ls -d /Applications/Xcode*.app
+          XCODE="$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          MAJOR="$(xcodebuild -version | head -1 | awk '{print $2}' | cut -d. -f1)"
+          if [ "$MAJOR" -lt 26 ]; then
+            echo "::error::Xcode 26 or later is required, found $(xcodebuild -version | head -1)."
+            exit 1
+          fi
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          python --version
+          flet --version || true
+
+      # Runs the test suite, then flet build ios-simulator (same as on a Mac).
+      - name: Test and build for the iOS Simulator
+        run: |
+          chmod +x tools/build_ios.sh
+          PYTHON=python ./tools/build_ios.sh simulator
+
+      - name: Package the .app
+        id: package
+        run: |
+          APP="$(find build/ios-simulator -maxdepth 2 -name '*.app' -type d | head -1)"
+          test -n "$APP" || { echo "No .app found"; ls -R build | head -50; exit 1; }
+          echo "app=$APP" >> "$GITHUB_OUTPUT"
+          echo "XGBoost in the app:"
+          find "$APP" -iname '*xgboost*' | head -5
+          find "$APP" -name '*.zip' -exec sh -c 'unzip -l "$1" | grep -i "libxgboost"' _ {} \; || true
+          # ditto keeps the executable bit, which a plain artifact upload would lose.
+          ditto -c -k --keepParent "$APP" SriyaAi-simulator.zip
+
+      - name: Launch in the iOS Simulator and take screenshots
+        run: |
+          DEVICE="$(xcrun simctl list devices available -j | python -c "
+          import json, sys
+          devices = [d for runtime, items in json.load(sys.stdin)['devices'].items()
+                     if 'iOS' in runtime for d in items if d['name'].startswith('iPhone')]
+          pro = [d for d in devices if d['name'].endswith(' Pro')]
+          print((pro or devices)[-1]['udid'])")"
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          # Clean status bar (9:41, full battery), as in App Store screenshots.
+          xcrun simctl status_bar "$DEVICE" override --time 9:41 --batteryState charged \
+            --batteryLevel 100 --wifiBars 3 --cellularMode active --cellularBars 4 || true
+          xcrun simctl install "$DEVICE" "${{ steps.package.outputs.app }}"
+          mkdir -p screenshots
+          # scene:seconds to wait. The app opens each scene through its normal handlers.
+          for entry in home:25 form:35 other:45 results:30; do
+            SCENE="${entry%%:*}"; WAIT="${entry##*:}"
+            xcrun simctl terminate "$DEVICE" "$BUNDLE_ID" 2>/dev/null || true
+            SIMCTL_CHILD_SRIYA_UI_SCENE="$SCENE" xcrun simctl launch "$DEVICE" "$BUNDLE_ID"
+            sleep "$WAIT"
+            if [ "$SCENE" = results ]; then
+              # The app writes the outcome of the analysis (and any traceback) here.
+              # Wait for it (the first launch also builds matplotlib's font cache).
+              DATA="$(xcrun simctl get_app_container "$DEVICE" "$BUNDLE_ID" data 2>/dev/null || true)"
+              for _ in $(seq 60); do
+                grep -q "RESULT:" "$DATA/Library/Caches/sriya-scene.log" 2>/dev/null && break
+                sleep 10
+              done
+              sleep 3
+            fi
+            xcrun simctl io "$DEVICE" screenshot "screenshots/$SCENE.png"
+            if [ "$SCENE" = results ]; then
+              if [ -f "$DATA/Library/Caches/sriya-scene.log" ]; then
+                cp "$DATA/Library/Caches/sriya-scene.log" screenshots/results-log.txt
+                echo "----- results scene log -----"; cat screenshots/results-log.txt
+                grep -q "RESULT: ok" screenshots/results-log.txt \
+                  || echo "::error::The analysis did not finish on the simulator. See results-log.txt in the screenshots artifact."
+                # Android uses XGBoost 3.1.2; the Decision Tree only matches Android with it.
+                grep -q "XGBOOST: 3.1.2" screenshots/results-log.txt \
+                  || echo "::error::The app did not use XGBoost 3.1.2, so the Decision Tree will differ from Android. See results-log.txt."
+              else
+                echo "::warning::The app wrote no scene log."
+              fi
+            fi
+            # Fail the job if the app has crashed.
+            xcrun simctl spawn "$DEVICE" launchctl list | grep -q "$BUNDLE_ID" \
+              || { echo "::error::The app is not running after opening the $SCENE scene."; exit 1; }
+          done
+
+      - name: Upload the simulator app
+        uses: actions/upload-artifact@v4
+        with:
+          name: SriyaAi-ios-simulator${{ inputs.suffix }}
+          path: SriyaAi-simulator.zip
+          retention-days: 14
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SriyaAi-ios-screenshots${{ inputs.suffix }}
+          path: screenshots/
+          if-no-files-found: ignore
+          retention-days: 14
