@@ -1,0 +1,31 @@
+[project]
+name = "sell2ship-ios"
+version = "1.0.0"
+description = "Sell 2 Ship for iOS: the Sell-2-Ship (Quantellix) desktop version on iPhone"
+requires-python = ">=3.10"
+dependencies = ["flet==1.1.4", "flet-webview==1.1.4"]
+
+[tool.flet]
+product = "Sell 2 Ship"
+org = "com.sriyaai"
+bundle_id = "com.sriyaai.sell2ship"
+build_number = 1
+
+[tool.flet.app]
+path = "src"
+
+[tool.flet.ios]
+bundle_id = "com.sriyaai.sell2ship"
+
+# As on Android: the app icon on dark blue.
+[tool.flet.ios.splash]
+color = "#12284B"
+dark_color = "#12284B"
+
+# The app opens the Sell-2-Ship server on the Mac (127.0.0.1 in the Simulator)
+# or on a computer on the same Wi-Fi (an iPhone), over plain http like the
+# Android app: iOS needs these to allow that, and asks the user once.
+[tool.flet.ios.info]
+ITSAppUsesNonExemptEncryption = false
+NSLocalNetworkUsageDescription = "Sell 2 Ship connects to the Sell-2-Ship server running on your computer on the same Wi-Fi."
+NSAppTransportSecurity = { NSAllowsArbitraryLoads = true, NSAllowsArbitraryLoadsInWebContent = true, NSAllowsLocalNetworking = true }
