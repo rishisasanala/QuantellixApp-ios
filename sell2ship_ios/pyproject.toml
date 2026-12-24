@@ -1,0 +1,32 @@
+[project]
+name = "sell2ship-ios"
+version = "2.0.0"
+description = "Sell 2 Ship for iOS: the team's Sell-2-Ship mobile app (Android client of the Sell-2-Ship portal) on iPhone"
+requires-python = ">=3.10"
+dependencies = ["flet==1.1.4", "flet-webview==1.1.4"]
+
+[tool.flet]
+product = "Sell 2 Ship"
+org = "com.sriyaai"
+bundle_id = "com.sriyaai.sell2ship"
+build_number = 3
+
+[tool.flet.app]
+path = "src"
+
+[tool.flet.ios]
+bundle_id = "com.sriyaai.sell2ship"
+
+# As on Android: the app icon on dark blue.
+[tool.flet.ios.splash]
+color = "#12284B"
+dark_color = "#12284B"
+
+# As on Android (usesCleartextTraffic), the app opens the Sell-2-Ship server
+# over plain http: on the Mac (127.0.0.1 in the Simulator) or on a computer on
+# the same Wi-Fi (an iPhone). iOS needs these to allow that, and asks the user
+# once for Local Network access.
+[tool.flet.ios.info]
+ITSAppUsesNonExemptEncryption = false
+NSLocalNetworkUsageDescription = "Sell 2 Ship connects to the Sell-2-Ship server running on your computer on the same Wi-Fi."
+NSAppTransportSecurity = { NSAllowsArbitraryLoads = true, NSAllowsArbitraryLoadsInWebContent = true, NSAllowsLocalNetworking = true }

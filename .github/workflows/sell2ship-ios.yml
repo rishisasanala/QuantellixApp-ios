@@ -1,0 +1,53 @@
+# Build Sell 2 Ship for iOS (sell2ship_ios/, the team's Sell-2-Ship mobile app
+# on iPhone) on a GitHub-hosted Mac. No Apple Developer account needed.
+# Then open it in the iOS Simulator against made-up TEST PAGES (ci/mock_portal.py,
+# not the Sell-2-Ship portal, which is not in this repository) and check that
+# pages fit the iPhone, that downloads reach the share sheet and that uploads
+# arrive. Download the results from the run page under "Artifacts": the
+# Simulator app, and the check results (their screenshots show the test pages,
+# each marked as such in red, not the app's real screens).
+name: Sell 2 Ship iOS
+
+on:
+  push:
+    branches: [main, mac-version]
+    paths:
+      - "sell2ship_ios/**"
+      - ".github/workflows/sell2ship-ios*.yml"
+  pull_request:
+    paths:
+      - "sell2ship_ios/**"
+      - ".github/workflows/sell2ship-ios*.yml"
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: >-
+          Mac to build on. If GitHub has no free Apple-chip Mac ("job was not acquired
+          by Runner"), pick macos-15-intel: it uses a separate pool of Intel Macs.
+        type: choice
+        default: macos-15
+        options: [macos-15, macos-26, macos-15-intel]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sell2ship-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    uses: ./.github/workflows/sell2ship-ios-build.yml
+    with:
+      runner: ${{ inputs.runner || 'macos-15' }}
+
+  # When GitHub has no free Apple-chip Mac, build again on an Intel Mac (a
+  # separate pool). Its artifacts end in -intel; that simulator app runs on
+  # Intel Macs only, but the checks and screenshots are the same.
+  simulator-intel:
+    needs: simulator
+    if: ${{ !cancelled() && needs.simulator.result != 'success' && (inputs.runner || 'macos-15') != 'macos-15-intel' }}
+    uses: ./.github/workflows/sell2ship-ios-build.yml
+    with:
+      runner: macos-15-intel
+      suffix: -intel
