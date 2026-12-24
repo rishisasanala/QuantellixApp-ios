@@ -30,7 +30,7 @@ The app holds no keys or passwords.
 
 ## Checked
 
-- **Unit tests** (`tests/test_app.py`, 44 tests): the same pages, bar, texts and download links
+- **Unit tests** (`tests/test_app.py`, 45 tests): the same pages, bar, texts and download links
   as Android, the server address, downloads, uploads in pieces, Back, and the connection screen.
 - **The real portal at iPhone sizes**, in WebKit (Safari's engine) with the script in the page,
   at 375 px (iPhone SE), 393 px, 402 px (iPhone 16 Pro) and 430 px (Pro Max). Pages checked:
@@ -41,7 +41,9 @@ The app holds no keys or passwords.
   the iOS Simulator. It shows the Server Connection screen when no server answers. Then it opens
   made-up test pages (`ci/mock_portal.py`; the Sell-2-Ship server is not in this repository).
   On them it checks: the pages fit, `alert()` shows, downloads reach the share sheet, and an
-  upload arrives whole in the page's file input (`ci/check_results.py`). The screenshots in the
+  upload arrives whole in the page's file input (`ci/check_results.py`). Each screenshot is
+  retaken until it shows what it should (`ci/screen_check.py`): the app's own screen, not the
+  blank page before its first frame, and the share sheet for each download. The screenshots in the
   artifact `Sell2Ship-ios-checks-TEST-PAGES-not-the-portal` show those test pages, each marked
   in red. They are not the app's real screens.
 

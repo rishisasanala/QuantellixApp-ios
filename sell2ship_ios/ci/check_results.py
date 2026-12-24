@@ -1,6 +1,6 @@
 """Check what Sell 2 Ship did in the iOS Simulator (CI).
 
-usage: python check_results.py <layout.jsonl from mock_portal.py> <app log>
+usage: python check_results.py <layout.jsonl from mock_portal.py> <app log> [screens.txt]
 
 Fails (exit 1) unless:
   * with no server, the app showed its connection screen;
@@ -11,7 +11,10 @@ Fails (exit 1) unless:
   * a server download, a file made in the page and the EDA report's
     "Download as PDF" (window.print) all reached the iOS share sheet;
   * a dataset the app streamed into the page (as after a pick in the iOS file
-    picker) arrived whole in the page's file input.
+    picker) arrived whole in the page's file input;
+  * the screenshots show what they should (screens.txt, from screen_check.py):
+    the app's own connection screen, not a blank page, and the share sheet
+    on screen for each download.
 The pages are made-up TEST PAGES (mock_portal.py), not the Sell-2-Ship portal.
 """
 from __future__ import annotations
@@ -25,7 +28,7 @@ PAGES = ("portal", "eda", "dashboard")
 FILES = ("master_dataset.csv", "segment_customers.csv", "sriya.ai_EDA_Report_demo.pdf")
 
 
-def main(layout_path: str, log_path: str) -> int:
+def main(layout_path: str, log_path: str, screens_path: str = "") -> int:
     problems: list[str] = []
     layout = Path(layout_path)
     reports = []
@@ -91,6 +94,25 @@ def main(layout_path: str, log_path: str) -> int:
     for name in FILES:
         if f"FILE {name} " not in log:
             problems.append(f"{name} did not reach the share sheet.")
+    # The test page's own address has "/download" in it, like a file's.
+    for m in re.finditer(r"DOWNLOAD (http://127\.0\.0\.1:8000/download-test/\S*)", log):
+        if f"PAGE {m.group(1)}" not in log:
+            problems.append(f"The page {m.group(1)} was taken for a file, not left on screen.")
+
+    if screens_path:
+        lines = Path(screens_path).read_text(encoding="utf-8").split("\n") if Path(screens_path).exists() else []
+        screens = [line.split() for line in lines if len(line.split()) == 3]
+        print("\nScreenshots (screen_check.py):")
+        print("  " + ("\n  ".join(" ".join(s) for s in screens) if screens else "(none)"))
+        if not screens:
+            problems.append("No screenshot was checked.")
+        for scene, kind, seen in screens:
+            if seen == "yes":
+                continue
+            if kind == "app":
+                problems.append(f"The {scene} screenshot never showed the app's screen (a blank page).")
+            else:
+                problems.append(f"{scene}: the share sheet did not come up on screen.")
 
     if problems:
         print("\nProblems:")
@@ -102,4 +124,4 @@ def main(layout_path: str, log_path: str) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1], sys.argv[2]))
+    sys.exit(main(*sys.argv[1:4]))

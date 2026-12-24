@@ -419,7 +419,8 @@ def main(page: ft.Page):
         except Exception as exc:
             notify(f"Could not save {name}: {exc}")
 
-    async def download(url: str, hint: str = "") -> None:
+    async def download(url: str, hint: str = "", opened: bool = False) -> None:
+        # opened: the web view opened this address itself (not a tapped link).
         last_url, last_time = state["last_download"]
         if url == last_url and time.monotonic() - last_time < 3:
             return  # the same tap reported twice
@@ -430,6 +431,10 @@ def main(page: ft.Page):
         try:
             data, name, mime = await asyncio.to_thread(fetch_file, url)
         except NeedsLogin:
+            if opened:
+                # A page whose address only looks like a file's: it stays on screen.
+                _log(f"PAGE {url}")
+                return
             # The page fetches it with its login and sends it in pieces.
             await web.run_javascript(f"window.__s2sIosSendBytes({json.dumps(url)}, {json.dumps(hint)});")
             return
@@ -572,7 +577,7 @@ def main(page: ft.Page):
         state["url"] = url
         if is_download(url):
             # iOS: downloads go to the share sheet (Android: launch_url).
-            page.run_task(download, url, "")
+            page.run_task(download, url, "", True)
             return
         await inject()
 

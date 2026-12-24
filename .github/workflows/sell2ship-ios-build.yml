@@ -43,6 +43,7 @@ jobs:
           python -m pip install --upgrade pip
           python -c "import tomllib; print('\n'.join(tomllib.load(open('sell2ship_ios/pyproject.toml','rb'))['project']['dependencies']))" > /tmp/requirements.txt
           python -m pip install -r /tmp/requirements.txt
+          python -m pip install pillow   # ci/screen_check.py reads the screenshots
 
       - name: Check the page script
         run: node --check sell2ship_ios/src/ios_bridge.js
@@ -122,8 +123,19 @@ jobs:
           done
           APPLOG="$DATA/Library/Caches/sell2ship-ios.log"
           wait_for "$APPLOG" "CONNECT screen" 120
-          sleep 2
-          xcrun simctl io "$DEVICE" screenshot "screenshots/1-app-server-connection-screen.png"
+          # shoot <file> <app|sheet> <scene>: on a busy Simulator the first
+          # frame, or the share sheet, can come some seconds late. Retake until
+          # the screenshot shows it (up to 40 s) and note what it showed.
+          shoot() {
+            SEEN=no
+            for _ in $(seq 20); do
+              sleep 2
+              xcrun simctl io "$DEVICE" screenshot "$1" >/dev/null || true
+              if python sell2ship_ios/ci/screen_check.py "$2" "$1"; then SEEN=yes; break; fi
+            done
+            echo "$3 $2 $SEEN" >> screenshots/screens.txt
+          }
+          shoot "screenshots/1-app-server-connection-screen.png" app connect
           still_running connect
 
           # 2. TEST PAGES (not the Sell-2-Ship portal) on the Mac, where the
@@ -140,8 +152,7 @@ jobs:
             IFS='|' read -r NAME START TEXT <<< "$scene"
             open_app "$START"
             wait_for "$LAYOUT" "$TEXT" 90
-            sleep 1
-            xcrun simctl io "$DEVICE" screenshot "screenshots/$n-TEST-PAGE-$NAME.png"
+            shoot "screenshots/$n-TEST-PAGE-$NAME.png" app "$NAME"
             still_running "$NAME"
             n=$((n + 1))
           done
@@ -152,14 +163,13 @@ jobs:
             IFS='|' read -r NAME START TEXT <<< "$scene"
             open_app "$START"
             wait_for "$APPLOG" "$TEXT" 90
-            sleep 4   # the share sheet slides up
-            xcrun simctl io "$DEVICE" screenshot "screenshots/$n-TEST-PAGE-$NAME.png"
+            shoot "screenshots/$n-TEST-PAGE-$NAME.png" sheet "$NAME"
             still_running "$NAME"
             n=$((n + 1))
           done
 
           cp "$APPLOG" screenshots/app.log 2>/dev/null || echo "::warning::The app wrote no log."
-          python sell2ship_ios/ci/check_results.py "$LAYOUT" screenshots/app.log | tee screenshots/result.txt
+          python sell2ship_ios/ci/check_results.py "$LAYOUT" screenshots/app.log screenshots/screens.txt | tee screenshots/result.txt
           exit "${PIPESTATUS[0]}"
 
       # Also when a check above failed: the app itself was built.

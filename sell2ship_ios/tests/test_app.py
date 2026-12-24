@@ -57,6 +57,8 @@ class FakePortal(http.server.BaseHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "/license/")
             self.end_headers()
+        elif path == "/download-help/":
+            self._send(200, b"<html><body>Help</body></html>", "text/html; charset=utf-8")
         elif path == "/license/":
             self._send(200, b"<html><body>Licence</body></html>", "text/html; charset=utf-8")
         else:
@@ -634,6 +636,20 @@ class AppTests(ServerCase):
             await app.web.on_console_message(SimpleNamespace(message=main.BRIDGE_TAG + json.dumps(msg)))
             await app.run_pending()
             self.assertIn(f'window.__s2sIosSendBytes("{self.base}/portal/account/", "");', app.scripts())
+            app.share.share_files.assert_not_awaited()
+
+        asyncio.run(scenario())
+
+    def test_page_whose_address_looks_like_a_download_stays_a_page(self):
+        app = self.app(SELL2SHIP_URL=self.base)
+
+        async def scenario():
+            await app.run_pending()
+            url = self.base + "/download-help/"
+            self.assertTrue(main.is_download(url))
+            await app.web.on_url_change(SimpleNamespace(data=url))
+            await app.run_pending()
+            self.assertFalse([s for s in app.scripts() if "__s2sIosSendBytes" in s])
             app.share.share_files.assert_not_awaited()
 
         asyncio.run(scenario())
