@@ -654,6 +654,24 @@ class AppTests(ServerCase):
 
         asyncio.run(scenario())
 
+    def test_alert_before_the_ios_script_is_in_is_shown_by_the_app(self):
+        app = self.app(SELL2SHIP_URL=self.base)
+
+        async def scenario():
+            await app.run_pending()
+            app.page.show_dialog.reset_mock()
+            app.web.on_javascript_alert_dialog(
+                SimpleNamespace(message="File uploaded successfully!", url=self.base + "/portal/"))
+            box = app.page.show_dialog.call_args.args[0]
+            self.assertIsInstance(box, ft.AlertDialog)
+            self.assertTrue(box.modal)
+            self.assertEqual(box.content.value, "File uploaded successfully!")
+            self.assertEqual([b.content for b in box.actions], ["OK"])
+            box.actions[0].on_click(None)
+            app.page.pop_dialog.assert_called_once()
+
+        asyncio.run(scenario())
+
     def test_file_made_in_the_page_is_shared(self):
         app = self.app(SELL2SHIP_URL=self.base)
         b64 = base64.b64encode(b"a,b\n1,2\n").decode()

@@ -1,9 +1,10 @@
 """Tell what a Simulator screenshot of the app shows.
 
   app    the app's own screen: its navy status-bar strip and its navy
-         bottom bar. On a cold Simulator the app can log a screen some
-         seconds before it draws its first frame; a screenshot taken then
-         is a blank white page, which is not "app".
+         bottom bar (also under the veil of one of the app's dialogs). On a
+         cold Simulator the app can log a screen some seconds before it draws
+         its first frame; a screenshot taken then is a blank white page,
+         which is not "app".
   sheet  the iOS share sheet over the app: the navy status-bar strip is
          still there, the bottom bar is covered. The sheet can take some
          seconds to slide up on a busy Simulator.
@@ -19,12 +20,20 @@ from PIL import Image
 NAVY = (0x09, 0x14, 0x28)
 
 
+def _is_navy(px: tuple[int, int, int]) -> bool:
+    """The app's navy, also under the dark veil a dialog of the app's puts over the screen."""
+    if max(abs(a - b) for a, b in zip(px, NAVY)) <= 12:
+        return True
+    keep = px[2] / NAVY[2]  # how much of the navy the veil lets through
+    return 0.2 <= keep <= 0.9 and all(abs(a - b * keep) <= 4 for a, b in zip(px, NAVY))
+
+
 def _navy_share(img: Image.Image, top: float, bottom: float) -> float:
     """Share of a grid of points between two heights (0..1) that are the app's navy."""
     w, h = img.size
     points = [(int(w * (i + 0.5) / 40), int(h * (top + (bottom - top) * (j + 0.5) / 8)))
               for i in range(40) for j in range(8)]
-    navy = sum(1 for p in points if max(abs(a - b) for a, b in zip(img.getpixel(p), NAVY)) <= 12)
+    navy = sum(1 for p in points if _is_navy(img.getpixel(p)))
     return navy / len(points)
 
 

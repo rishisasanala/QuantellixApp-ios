@@ -65,10 +65,17 @@ def main(layout_path: str, log_path: str, screens_path: str = "") -> int:
         if r.get("smallText"):
             problems.append(f"{name}: {r['smallText']} texts are smaller than 11 px.")
 
+    # The page's alert() comes 2.5 s after it loads: in the box ios_bridge.js
+    # draws, or, when it came before the script was in, in the app's own box.
+    alert_text = "File uploaded successfully!"
     alerts = [r for r in reports if r.get("page") == "portal-alert"]
     if not alerts:
         problems.append("The alert page did not report (was it opened?).")
-    elif alerts[0].get("dialog") != "File uploaded successfully!":
+    elif alerts[0].get("dialog") == alert_text:
+        print(f"\nAlert: shown by the iOS script in the page: {alert_text!r}")
+    elif f"ALERT {alert_text}" in log:
+        print(f"\nAlert: came before the iOS script was in; shown by the app itself: {alert_text!r}")
+    else:
         problems.append(f"The page's alert() was not shown (box text: {alerts[0].get('dialog')!r}).")
 
     uploads = [r for r in reports if r.get("page") == "upload-result"]

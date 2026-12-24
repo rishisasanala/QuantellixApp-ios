@@ -385,6 +385,28 @@ def main(page: ft.Page):
 
     progress = ft.ProgressBar(color="#38BDF8", bgcolor=NAVY, visible=not page.web, height=3)
 
+    def show_page_alert(e) -> None:
+        # iOS: the web view shows no alert() box, and ios_bridge.js draws one
+        # only once it is in the page. A page's alert() before that (its first
+        # seconds on a slow phone) comes here instead: the same box, natively.
+        message = str(getattr(e, "message", "") or "")
+        _log(f"ALERT {message}")
+        box = ft.AlertDialog(
+            modal=True,
+            bgcolor="#FFFFFF",
+            shape=ft.RoundedRectangleBorder(radius=14),
+            content=ft.Text(message, size=16, color="#0F172A", text_align=ft.TextAlign.CENTER, selectable=True),
+            actions=[
+                ft.TextButton(
+                    "OK",
+                    style=ft.ButtonStyle(color="#2563EB", text_style=ft.TextStyle(size=16, weight=ft.FontWeight.W_600)),
+                    on_click=lambda _: page.pop_dialog(),
+                )
+            ],
+            actions_alignment=ft.MainAxisAlignment.CENTER,
+        )
+        page.show_dialog(box)
+
     def notify(text: str, seconds: float = 4) -> None:
         page.show_dialog(
             ft.SnackBar(
@@ -606,6 +628,7 @@ def main(page: ft.Page):
             on_web_resource_error=None if page.web else on_error,
             on_url_change=None if page.web else on_nav,
             on_console_message=None if page.web else on_console,
+            on_javascript_alert_dialog=None if page.web else show_page_alert,
         )
         web_slot.content = web
 

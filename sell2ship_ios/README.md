@@ -21,7 +21,7 @@ server, so they are the same as on Android and on the desktop.
 |---|---|
 | Server address | In the iOS Simulator the app finds the server on the Mac by itself (`127.0.0.1:8000`). The connection screen has "Simulator (127.0.0.1)" where Android has "Emulator (10.0.2.2)". On an iPhone, type the computer's Wi-Fi address once; the app keeps it. |
 | Fits the iPhone screen | `src/ios_bridge.js` runs in every page. It makes sure nothing runs past the right edge of the screen. For example: the three cards of E2 "Current vs Target Forecast Variance" stack; the G3 Short/Mid/Long Term values fit; the G6, G7 and C1 heading "Top 3 Decision Nodes — Key Insights & Recommendations" wraps. Pages without a viewport tag (the EDA report) are laid out at the phone's width instead of 980 px, and the Marketplace sample dashboards fit inside their frames. |
-| Dialogs | The iOS web view shows no `alert()` or `confirm()` boxes on its own; the script draws them in the page. Without it, "Start New / Restart" and Sign out would do nothing. |
+| Dialogs | The iOS web view shows no `alert()` or `confirm()` boxes on its own; the script draws them in the page. Without it, "Start New / Restart" and Sign out would do nothing. An `alert()` that comes before the script is in (a page's first seconds on a slow phone) is shown by the app itself, in the same kind of box. |
 | Downloads | EDA PDF, Master Dataset CSV, solution PDFs, segment CSVs and sanity-check Excel files open the iOS share sheet (Save to Files, AirDrop, Mail, Numbers...). Android hands them to the browser; Flet 1.1.4 has no `page.launch_url`, so that does not work there. |
 | Back | iPhones have no Back key: the bar's Back button goes back, or to the Workspace. |
 | Plain http | Allowed for the server on the Mac or the Wi-Fi (`pyproject.toml`), as `usesCleartextTraffic` does on Android. iOS asks once for Local Network access. |
@@ -30,7 +30,7 @@ The app holds no keys or passwords.
 
 ## Checked
 
-- **Unit tests** (`tests/test_app.py`, 45 tests): the same pages, bar, texts and download links
+- **Unit tests** (`tests/test_app.py`, 46 tests): the same pages, bar, texts and download links
   as Android, the server address, downloads, uploads in pieces, Back, and the connection screen.
 - **The real portal at iPhone sizes**, in WebKit (Safari's engine) with the script in the page,
   at 375 px (iPhone SE), 393 px, 402 px (iPhone 16 Pro) and 430 px (Pro Max). Pages checked:
