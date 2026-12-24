@@ -43,9 +43,9 @@ The app holds no keys or passwords.
   On them it checks: the pages fit, `alert()` shows, downloads reach the share sheet, and an
   upload arrives whole in the page's file input (`ci/check_results.py`). Each screenshot is
   retaken until it shows what it should (`ci/screen_check.py`): the app's own screen, not the
-  blank page before its first frame, and the share sheet for each download. The screenshots in the
-  artifact `Sell2Ship-ios-checks-TEST-PAGES-not-the-portal` show those test pages, each marked
-  in red. They are not the app's real screens.
+  blank page before its first frame, and the share sheet for each download. Those test-page
+  screenshots are not uploaded: they are not the app's real screens. The artifact
+  `Sell2Ship-ios-check-results` holds the results, the app's log and its connection screen.
 
 ## Build (Mac with Xcode 26 or later)
 

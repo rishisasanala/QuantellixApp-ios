@@ -181,13 +181,17 @@ jobs:
           path: Sell2Ship-ios-simulator.zip
           retention-days: 14
 
-      # The pages in these screenshots are the made-up TEST PAGES, not the
-      # Sell-2-Ship portal: the artifact's name and each page's red banner say so.
-      - name: Upload the checks (TEST PAGE screenshots)
+      # Only the results and the app's own connection screen. The other
+      # screenshots show made-up test pages, not the Sell-2-Ship portal, and
+      # were taken for the app's screens: they are checked here, not uploaded.
+      - name: Upload the check results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Sell2Ship-ios-checks-TEST-PAGES-not-the-portal${{ inputs.suffix }}
-          path: screenshots/
+          name: Sell2Ship-ios-check-results${{ inputs.suffix }}
+          path: |
+            screenshots/result.txt
+            screenshots/app.log
+            screenshots/1-app-server-connection-screen.png
           if-no-files-found: ignore
           retention-days: 14

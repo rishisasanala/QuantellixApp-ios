@@ -4,8 +4,8 @@
 # not the Sell-2-Ship portal, which is not in this repository) and check that
 # pages fit the iPhone, that downloads reach the share sheet and that uploads
 # arrive. Download the results from the run page under "Artifacts": the
-# Simulator app, and the check results (their screenshots show the test pages,
-# each marked as such in red, not the app's real screens).
+# Simulator app, and the check results (no test-page screenshots: they are not
+# the app's real screens).
 name: Sell 2 Ship iOS
 
 on:
