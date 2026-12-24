@@ -22,11 +22,11 @@ on:
     inputs:
       runner:
         description: >-
-          Mac to build on. If GitHub has no free Apple-chip Mac ("job was not acquired
-          by Runner"), pick macos-15-intel: it uses a separate pool of Intel Macs.
+          Mac to build on. The Simulator app is the same from each: it runs on
+          Intel and Apple-chip Macs alike.
         type: choice
-        default: macos-15
-        options: [macos-15, macos-26, macos-15-intel]
+        default: macos-15-intel
+        options: [macos-15-intel, macos-15, macos-26]
 
 permissions:
   contents: read
@@ -36,18 +36,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Built on an Intel Mac first: GitHub's Apple-chip Macs are often all busy
+  # ("job was not acquired by Runner"). The Simulator app built there holds
+  # code for both chips (x86_64 and arm64), so it runs on Apple-chip Macs too.
   simulator:
     uses: ./.github/workflows/sell2ship-ios-build.yml
     with:
-      runner: ${{ inputs.runner || 'macos-15' }}
+      runner: ${{ inputs.runner || 'macos-15-intel' }}
 
-  # When GitHub has no free Apple-chip Mac, build again on an Intel Mac (a
-  # separate pool). Its artifacts end in -intel; that simulator app runs on
-  # Intel Macs only, but the checks and screenshots are the same.
-  simulator-intel:
+  # Only when the first Mac did not finish: the same build on an Apple-chip
+  # Mac (a separate pool). Its artifacts end in -applechip.
+  simulator-applechip:
     needs: simulator
-    if: ${{ !cancelled() && needs.simulator.result != 'success' && (inputs.runner || 'macos-15') != 'macos-15-intel' }}
+    if: ${{ !cancelled() && needs.simulator.result != 'success' && (inputs.runner || 'macos-15-intel') == 'macos-15-intel' }}
     uses: ./.github/workflows/sell2ship-ios-build.yml
     with:
-      runner: macos-15-intel
-      suffix: -intel
+      runner: macos-15
+      suffix: -applechip
