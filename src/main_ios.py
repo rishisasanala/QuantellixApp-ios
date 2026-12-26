@@ -589,10 +589,14 @@ def main(page: ft.Page):
 
     async def scroll_to_results():
         await asyncio.sleep(0.4)  # let the results render first
-        try:
-            await timeline.scroll_to(scroll_key="results", duration=450)
-        except Exception:
-            logger.warning("Could not scroll to the results", exc_info=True)
+        # Once more after a moment: on a slow device the results may not be laid out
+        # yet the first time, and then the first scroll does nothing.
+        for pause in (1.2, 0):
+            try:
+                await timeline.scroll_to(scroll_key="results", duration=450)
+            except Exception:
+                logger.warning("Could not scroll to the results", exc_info=True)
+            await asyncio.sleep(pause)
 
     async def analyze(_):
         if file_path is None or progress.visible or choose.disabled:
@@ -1423,7 +1427,10 @@ def main(page: ft.Page):
             return ft.Container(
                 content=ft.Column([supporting(label), value], spacing=5),
                 bgcolor="#FEF9E7",  # iOS: Android's tile color (its theme's tertiary container)
-                border=ft.Border.all(1, LINE), border_radius=12, padding=12, height=92,
+                border=ft.Border.all(1, LINE), border_radius=12, padding=12,
+                # iOS: Android's even tiles, taller: iOS text is a little larger, and at 92
+                # (Android's height) a label on two lines overflowed.
+                height=116,
                 col={"xs": 6, "md": 3},
             )
 
@@ -1518,6 +1525,8 @@ def main(page: ft.Page):
         if scene == "login":
             login.visible = True
             page.update()
+            await asyncio.sleep(1)
+            logging.getLogger().warning("SCENE: login ready")  # CI takes the screenshot now
             if handler is not None:
                 handler.flush()
             return
@@ -1563,6 +1572,7 @@ def main(page: ft.Page):
             except Exception as error:
                 logging.getLogger().warning("TLS: failed (%s)", error)
             if report is not None:
+                await scroll_to_results()  # finished before the screenshot is taken
                 logging.getLogger().warning("RESULT: ok")
             else:
                 logging.getLogger().error("RESULT: failed: %s", status.value)
@@ -1572,6 +1582,8 @@ def main(page: ft.Page):
                     await timeline.scroll_to(offset=-1, duration=300)
                 except Exception:
                     pass
+        await asyncio.sleep(1)  # let the last frame render
+        logging.getLogger().warning("SCENE: %s ready", scene)  # CI takes the screenshot now
         if handler is not None:
             handler.flush()
 

@@ -65,7 +65,8 @@ SRIYA_TEST_SHELL=1 PYTHONPATH=src "$PYTHON" -B -m unittest discover -s tests
 # A real-iPhone build (ipa) cannot load a library from the app's data folder, so
 # it keeps the fallback. Set SKIP_XGBOOST=1 to build without it.
 XGB_VERSION=3.1.2
-XGB_DIR="${XGBOOST_IOS_DIR:-$ROOT/.cache/xgboost-ios-$XGB_VERSION-$(uname -m)}"
+# Universal (Apple chip + Intel), so the Decision Tree matches Android on any Mac.
+XGB_DIR="${XGBOOST_IOS_DIR:-$ROOT/.cache/xgboost-ios-$XGB_VERSION-universal}"
 if [[ "$TARGET" == simulator && "${SKIP_XGBOOST:-0}" != 1 ]]; then
   if [[ -e "$ROOT/src/xgboost" ]]; then
     echo "$ROOT/src/xgboost exists (an Android XGBoost staging?). Remove it before an iOS build." >&2
@@ -73,13 +74,13 @@ if [[ "$TARGET" == simulator && "${SKIP_XGBOOST:-0}" != 1 ]]; then
   fi
   build_xgboost() {
     command -v cmake >/dev/null || { echo "cmake is missing (brew install cmake)." >&2; return 1; }
-    echo "Building XGBoost $XGB_VERSION for the iOS Simulator ($(uname -m)). This takes a few minutes once." >&2
+    echo "Building XGBoost $XGB_VERSION for the iOS Simulator (arm64 + x86_64). This takes a few minutes once." >&2
     rm -rf "$XGB_DIR" &&
     git clone --quiet --depth 1 --branch "v$XGB_VERSION" --recurse-submodules --shallow-submodules \
       https://github.com/dmlc/xgboost.git "$XGB_DIR" &&
     cmake -S "$XGB_DIR" -B "$XGB_DIR/build-ios" -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator \
-      -DCMAKE_OSX_ARCHITECTURES="$(uname -m)" -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+      -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
       -DUSE_OPENMP=OFF &&
     cmake --build "$XGB_DIR/build-ios" --target xgboost -j "$(sysctl -n hw.ncpu)" &&
     test -f "$XGB_DIR/lib/libxgboost.dylib"

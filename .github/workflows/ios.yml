@@ -41,8 +41,8 @@ jobs:
 
   # GitHub sometimes has no free Apple-chip Mac ("The job was not acquired by
   # Runner"). Then build again on an Intel Mac, a separate pool. Its artifacts end
-  # in -intel; that simulator app runs on Intel Macs only, but the screenshots and
-  # results log check the same app and analysis.
+  # in -intel. The app (XGBoost included) is universal either way: it runs on
+  # Apple-chip and Intel Macs.
   simulator-intel:
     needs: simulator
     if: ${{ !cancelled() && needs.simulator.result != 'success' && (inputs.runner || 'macos-15') != 'macos-15-intel' }}
