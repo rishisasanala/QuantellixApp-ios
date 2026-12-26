@@ -8,7 +8,7 @@ from urllib.request import Request, build_opener
 from license_login import _NoRedirect, _portal_origin
 
 
-def _portal_request(path, identity, **payload):
+def _portal_request(path, identity, *, max_bytes=262144, timeout=35, **payload):
     email, key = identity
     request = Request(
         f"{_portal_origin()}{path}",
@@ -17,14 +17,19 @@ def _portal_request(path, identity, **payload):
         method="POST",
     )
     try:
-        with build_opener(_NoRedirect).open(request, timeout=35) as response:
-            result = json.loads(response.read(262145))
+        with build_opener(_NoRedirect).open(request, timeout=timeout) as response:
+            raw = response.read(max_bytes + 1)
+            if len(raw) > max_bytes:
+                raise ValueError("Response too large")
+            result = json.loads(raw)
     except HTTPError as error:
         with error:
             if error.code == 403:
                 raise ValueError("Your license could not be verified. Sign out and sign in again.") from None
             if error.code == 409:
                 raise ValueError("No credits were available when the run finished.") from None
+            if error.code == 404 and "report_ref" in payload:
+                raise ValueError("This archived section is no longer available on Sell-2-Ship.") from None
         raise ValueError("The credit service is temporarily unavailable.") from None
     except (OSError, ValueError):
         raise ValueError("Could not confirm credits with Sell-2-Ship. Try again shortly.") from None
@@ -52,7 +57,8 @@ def fetch_credit_ledger(identity):
 
 
 def fetch_saved_report(identity, report_ref, section):
-    return _portal_request("/portal/api/credits/", identity, report_ref=report_ref, section=section)
+    return _portal_request("/portal/api/credits/", identity, max_bytes=8 * 1024 * 1024, timeout=100,
+                           report_ref=report_ref, section=section)
 
 
 def consume_credit(identity, run_id, solution_slug):

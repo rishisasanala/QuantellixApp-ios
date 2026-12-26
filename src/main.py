@@ -267,7 +267,9 @@ def main(page: ft.Page):
             return
         clear_dataset()
         mode = None
-        stage.value = solution.value = None
+        stage.value = None
+        stage.text = None
+        set_stage()
         title.value = "What Would You Like To Analyze?"
         subtitle.visible = False
         title_block.padding = ft.Padding(top=14)
@@ -297,6 +299,7 @@ def main(page: ft.Page):
         stage.visible = solution_field.visible = is_sell
         custom_credit_note.visible = not is_sell
         stage.value = None
+        stage.text = None
         target.visible = direction.visible = False
         run.disabled = True
         set_stage()
@@ -692,7 +695,7 @@ def main(page: ft.Page):
         ], spacing=12)),
     ]
     identity = None
-    credit_summary = supporting("Checking credits…")
+    credit_summary = ft.Text("Checking credits…", color=INK, size=13, weight=ft.FontWeight.BOLD)
     credit_sync = supporting("")
     latest_balance = None
 
@@ -818,6 +821,13 @@ def main(page: ft.Page):
         login.visible = True
         page.update()
 
+    async def header_account(event):
+        await open_credit_dashboard(event)
+
+    account_button = ft.Button("My Account", height=32, on_click=header_account, style=ft.ButtonStyle(
+        bgcolor="#2563EB", color="#FFFFFF", padding=ft.Padding.symmetric(horizontal=9),
+        text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_600),
+    ))
     brand = ft.Container(
         bgcolor="#0F172A",
         padding=14, border_radius=20,
@@ -831,6 +841,7 @@ def main(page: ft.Page):
                 ft.Text("SriyaAI", color="#FFFFFF", size=19, weight=ft.FontWeight.BOLD),
                 ft.Text("Decision Intelligence", color="#CBDFFF", size=12),
             ], spacing=1, expand=True),
+            account_button,
             ft.Button("Sign Out", height=32, on_click=sign_out,
                       style=ft.ButtonStyle(bgcolor="#B91C1C", color="#FFFFFF",
                                            padding=ft.Padding.symmetric(horizontal=10),
@@ -848,11 +859,12 @@ def main(page: ft.Page):
     timeline = ft.Column([title_block, subtitle, choices, form, messages, target_actions, progress, status, output],
                          spacing=12, expand=True, scroll=ft.ScrollMode.AUTO)
     account_section = None
+    account_snapshot = None
     account_content = ft.Column(visible=False, expand=True, scroll=ft.ScrollMode.AUTO, spacing=12)
 
     def close_account(_=None):
-        nonlocal account_section
-        account_section = None
+        nonlocal account_section, account_snapshot
+        account_section = account_snapshot = None
         account_content.visible = False
         account_button.visible = True
         account_back_button.visible = False
@@ -861,8 +873,12 @@ def main(page: ft.Page):
         page.update()
 
     async def account_back(event):
+        nonlocal account_section
         if account_section == "account":
             close_account()
+        elif account_snapshot is not None:
+            account_section = "account"
+            show_account_view(None, *account_snapshot)
         else:
             await open_credit_dashboard(event)
 
@@ -875,7 +891,7 @@ def main(page: ft.Page):
         page.update()
 
     async def open_credit_dashboard(_, section="account"):
-        nonlocal account_section
+        nonlocal account_section, account_snapshot
         if identity is None or choose.disabled or progress.visible:
             return
         account_section = section
@@ -883,17 +899,48 @@ def main(page: ft.Page):
         _load_shell()
         from portal.pricing import CREDIT_VALIDITY_DAYS, list_packs
 
-        balance_text = heading("Checking available credits…", 17)
+        balance_text = heading("—" if latest_balance is None else f"{latest_balance:,}", 17)
         expiry = heading("—", 16)
         use_text = supporting("Loading credit history…")
         history = ft.Column(spacing=8)
 
-        async def open_saved(event, report_ref, kind):
+        def run_header(code, name, date):
+            title = str(name or "Solution").replace("_", " ")
+            return panel(ft.Column([
+                heading(f"{code} · {title}" if code else title, 19),
+                supporting(date),
+            ], spacing=5))
+
+        def show_run_tabs(code, name, date, tabs, initial_tab):
+            body = ft.Column()
+
+            def select(tab):
+                payload = tabs[tab]
+                body.controls = [
+                    result_view(tab, payload, solution_code=code) if payload is not None else
+                    panel(ft.Column([heading(tab), supporting("This section is not available in the saved run.")], spacing=8))
+                ]
+                for button in buttons:
+                    button.selected = button.data == tab
+                page.update()
+
+            buttons = [
+                ft.Chip(label=ft.Text(tab), data=tab, on_select=lambda _, tab=tab: select(tab))
+                for tab in TABS if tab in tabs
+            ]
+            navigation = ft.Row(buttons, wrap=True)
+            navigation.visible = len(buttons) > 1
+            show_account_view(None, run_header(code, name, date), navigation, body)
+            select(initial_tab)
+
+        async def open_saved(event, report_ref, kind, name, date):
             nonlocal account_section
             account_section = "saved"
             title = "Agentic Action Console" if kind == "console" else "Previous Report"
-            show_account_view(None, ft.ProgressBar())
-            request_view = account_content.controls[-1]
+            request_view = ft.Column([
+                ft.ProgressBar(), supporting("Loading archived report and charts…"),
+            ], spacing=6)
+            show_account_view(None, request_view)
             try:
                 result = await asyncio.to_thread(fetch_saved_report, current, report_ref, kind)
                 if identity is not current or account_section != "saved" or account_content.controls[-1] is not request_view:
@@ -902,7 +949,7 @@ def main(page: ft.Page):
                 code = result["solution_code"]
                 if kind == "console":
                     console = format_saved_console(saved["agentic"], saved["anomalies"], code)
-                    controls = [result_view("Agentic Summary", console, solution_code=code)]
+                    tabs = {"Agentic Summary": console}
                 else:
                     target_name = saved.get("target_display") or "Target"
                     unit = saved.get("kpi_unit") or ""
@@ -919,29 +966,37 @@ def main(page: ft.Page):
                         name.upper(): f"{metrics[name]} {'%' if name == 'wmape' else unit}".strip()
                         for name in ("mae", "rmse", "wmape") if metrics.get(name) is not None
                     }
-                    controls = [
-                        result_view("Score", score, solution_code=code),
-                        result_view("Predictions", {"metrics": metrics, "task_type": saved.get("task_type"),
-                                                    "formatted_errors": formatted}, solution_code=code),
-                        result_view("Improve", {"recommended_action": _recommended_action(saved["recommended_action"])},
-                                    solution_code=code),
-                    ]
-                show_account_view(None, *controls)
-            except (KeyError, ValueError, TypeError):
+                    tabs = {
+                        "Score": score,
+                        "Predictions": {"metrics": metrics, "task_type": saved.get("task_type"),
+                                        "formatted_errors": formatted},
+                        "Improve": {"recommended_action": _recommended_action(saved["recommended_action"])},
+                    }
+                    visuals = saved.get("visuals")
+                    if isinstance(visuals, dict):
+                        tabs.update({tab: visuals[tab] for tab in ("EDA", "Correlation Chart", "Decision Tree")
+                                     if isinstance(visuals.get(tab), dict)})
+                    console = saved.get("console")
+                    if isinstance(console, dict):
+                        tabs["Agentic Summary"] = format_saved_console(console["agentic"], console["anomalies"], code)
+                    for tab in TABS:
+                        tabs.setdefault(tab, None)
+                    name = saved.get("solution_name") or name
+                show_run_tabs(code, name, date, tabs, "Agentic Summary" if kind == "console" else "Score")
+            except (KeyError, ValueError, TypeError) as error:
                 if identity is current and account_section == "saved" and account_content.controls[-1] is request_view:
-                    show_account_view(title, supporting("This saved view could not be loaded."))
+                    async def retry(retry_event):
+                        await open_saved(retry_event, report_ref, kind, name, date)
 
-        def saved_actions(report_ref):
+                    message = str(error) if isinstance(error, ValueError) else "Sell-2-Ship returned an incomplete archive."
+                    show_account_view(title, run_header("", name, date), supporting(message),
+                                      ft.TextButton("Try Again", on_click=retry))
+
+        def saved_actions(report_ref, name, date):
             async def open_report(event):
-                await open_saved(event, report_ref, "report")
+                await open_saved(event, report_ref, "report", name, date)
 
-            async def open_console(event):
-                await open_saved(event, report_ref, "console")
-
-            return ft.Row([
-                ft.TextButton("View Solution", on_click=open_report),
-                ft.TextButton("Agentic Action Console", on_click=open_console),
-            ], wrap=True)
+            return ft.TextButton("View Solution", on_click=open_report)
 
         device_entries = {}
 
@@ -949,7 +1004,7 @@ def main(page: ft.Page):
             if page.web:
                 return
 
-            async def open_device_report(path, initial_tab):
+            async def open_device_report(path, initial_tab, date):
                 nonlocal account_section
                 account_section = "saved"
                 loading = ft.ProgressBar()
@@ -960,38 +1015,21 @@ def main(page: ft.Page):
                         return
                     tabs = saved["results"]
                     code = saved["code"]
-                    body = ft.Column()
-                    def change_tab(tab):
-                        body.controls = [result_view(tab, tabs[tab], solution_code=code)]
-                        for button in buttons:
-                            button.selected = button.data == tab
-                        page.update()
-
-                    buttons = [
-                        ft.Chip(label=ft.Text(tab), data=tab, on_select=lambda _, tab=tab: change_tab(tab))
-                        for tab in TABS if tab in tabs
-                    ]
-                    show_account_view(None, ft.Row(buttons, wrap=True), body)
-                    change_tab(initial_tab if initial_tab in tabs else next(iter(tabs)))
+                    show_run_tabs(code, saved["name"], date, tabs, initial_tab if initial_tab in tabs else next(iter(tabs)))
                 except (OSError, ValueError, KeyError, TypeError, StopIteration):
                     if identity is current and account_section == "saved":
                         show_account_view("Saved App Report", supporting("This saved report could not be opened."))
 
             def report_card(path, title, code, modified, charged=False):
+                date = datetime.fromtimestamp(modified, timezone.utc).astimezone().strftime("%d %b %Y · %I:%M %p")
                 async def view_report(_):
-                    await open_device_report(path, "Score")
-
-                async def view_console(_):
-                    await open_device_report(path, "Agentic Summary")
+                    await open_device_report(path, "Score", date)
 
                 return panel(ft.Column([
                     ft.Row([ft.Container(content=heading(f"{code} · {title}", 15), expand=True),
                             *([solution_credit_badge()] if charged else [])]),
-                    supporting(datetime.fromtimestamp(modified, timezone.utc).astimezone().strftime("%d %b %Y · %I:%M %p")),
-                    ft.Row([
-                        ft.TextButton("View Solution", on_click=view_report),
-                        ft.TextButton("Agentic Action Console", on_click=view_console),
-                    ], wrap=True),
+                    supporting(date),
+                    ft.TextButton("View Solution", on_click=view_report),
                 ], spacing=6))
 
             def read_index(folder):
@@ -1053,10 +1091,10 @@ def main(page: ft.Page):
                 report_ref = entry.get("report_ref")
                 controls = [row]
                 if isinstance(report_ref, str) and report_ref:
-                    controls.append(saved_actions(report_ref))
+                    controls.append(saved_actions(report_ref, name, date))
                 cards.append(panel(ft.Column(controls, spacing=8)))
             local_only = [make_card(*fields) for fields, make_card in unmatched.values()]
-            history.controls = (local_only + cards) or [supporting("No dashboard history yet.")]
+            history.controls = local_only + cards
         purchases = ft.Column([supporting("Loading purchase packs…")], spacing=8)
         feedback = supporting("")
         packs = list_packs()
@@ -1154,7 +1192,7 @@ def main(page: ft.Page):
             return ft.Container(
                 content=ft.Column([supporting(label), value], spacing=5),
                 bgcolor=ft.Colors.TERTIARY_CONTAINER,
-                border=ft.Border.all(1, LINE), border_radius=12, padding=12,
+                border=ft.Border.all(1, LINE), border_radius=12, padding=12, height=92,
                 col={"xs": 6, "md": 3},
             )
 
@@ -1202,17 +1240,16 @@ def main(page: ft.Page):
                 ], spacing=8)),
             )
         if section == "account":
+            account_snapshot = list(account_content.controls)
             await load_device_reports()
             show_usage({})
             use_text.value = "Loading credit history…"
         await load_dashboard()
 
     credit_refresh = ft.IconButton(ft.Icons.REFRESH)
-    account_button = ft.TextButton("My Account", on_click=open_credit_dashboard)
     account_back_button = ft.TextButton("Back", icon=ft.Icons.ARROW_BACK, on_click=account_back, visible=False)
     credit_bar = ft.Row([
         ft.Column([credit_summary, credit_sync], spacing=3, expand=True),
-        account_button,
         account_back_button,
     ], spacing=4)
     workspace = ft.Column([brand, credit_bar, timeline, account_content, chat_bar], expand=True, spacing=12)

@@ -57,10 +57,10 @@ def workflow_card(name, description, icon, accent, on_click):
             bgcolor=accent, border_radius=12, padding=10,
         ),
         heading(name),
-        supporting(description),
+        ft.Container(content=supporting(description), expand=True),
         ft.Button(name, icon=ft.Icons.ARROW_FORWARD_ROUNDED, data=name, on_click=on_click,
                   style=BRAND_BUTTON),
-    ], spacing=10), col={"xs": 12, "md": 6})
+    ], spacing=10), col={"xs": 12, "md": 6}, height=218)
 
 
 def label(key):
@@ -106,8 +106,14 @@ def scalar(value):
 def metric_grid(values):
     return ft.ResponsiveRow(
         [
-            panel(ft.Column([supporting(title_case(label(key))), heading(scalar(value), 19)], spacing=4),
-                  col={"xs": 6, "md": 4})
+            panel(ft.Column([
+                supporting(title_case(label(key))),
+                ft.Text(title_case(scalar(value)), color=INK,
+                        size=15 if len(scalar(value)) > 22 else 19,
+                        weight=ft.FontWeight.BOLD, max_lines=3, overflow=ft.TextOverflow.ELLIPSIS,
+                        tooltip=scalar(value)),
+            ], spacing=4),
+                  col={"xs": 6, "md": 4}, height=116)
             for key, value in values.items()
         ],
         spacing=8, run_spacing=8,
@@ -180,11 +186,11 @@ def chart_view(png, title):
 
     return ft.Column([
         ft.Container(
-            content=ft.Image(src=image_bytes, height=230, fit=ft.BoxFit.CONTAIN, semantics_label=title),
+            content=ft.Image(src=image_bytes, height=260, fit=ft.BoxFit.CONTAIN, semantics_label=title),
             on_click=open_chart,
         ),
         ft.TextButton("Open zoomable chart", icon=ft.Icons.OPEN_IN_FULL, on_click=open_chart, style=BRAND_BUTTON),
-    ], spacing=4)
+    ], spacing=4, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
 
 
 def report_tile(title, controls, *, subtitle=None, size=14):
@@ -255,7 +261,8 @@ def agent_console(payload, solution_code=None):
             body = [
                 ft.Column([
                     ft.Text(label, color=INK, size=14, weight=ft.FontWeight.BOLD),
-                    ft.Text(scalar((findings or {}).get(name)), color=MUTED, selectable=True),
+                    ft.Text(scalar((findings or {}).get(name)) if (findings or {}).get(name) else
+                            "No saved finding for this section.", color=MUTED, selectable=True),
                 ], spacing=5)
                 for name, label in audit_labels
             ]
@@ -339,6 +346,8 @@ def result_view(tab, payload, *, solution_code=None):
         else:
             controls.append(supporting("This run did not produce a chart for this view."))
         if tab == "Decision Tree":
+            if payload.get("note"):
+                controls.append(supporting(payload["note"]))
             if payload.get("features"):
                 controls.append(heading("Feature Importance - Top 5 Drivers", 18))
                 controls.extend(ft.Row([ft.Text(name, expand=True), ft.Text(f"{weight:g}%")])
