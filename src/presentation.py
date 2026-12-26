@@ -16,7 +16,7 @@ ACCENT_SURFACE = ft.Colors.PRIMARY_CONTAINER
 ACCENT_INK = ft.Colors.ON_PRIMARY_CONTAINER
 BRAND_BUTTON = ft.ButtonStyle(
     bgcolor={ft.ControlState.DISABLED: ft.Colors.SURFACE_CONTAINER_HIGHEST,
-             ft.ControlState.DEFAULT: "#12254A"},
+             ft.ControlState.DEFAULT: "#2563EB"},
     color={ft.ControlState.DISABLED: MUTED, ft.ControlState.DEFAULT: "#FFFFFF"},
 )
 
@@ -74,6 +74,22 @@ def label(key):
     }.get(key, str(key).replace("_", " ").capitalize())
 
 
+_STAT_NUMBER = r"[+\-−]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+\-−]?\d+)?"
+_R_P = rf"r\s*=\s*{_STAT_NUMBER}\s*,\s*p\s*[=<≤]\s*{_STAT_NUMBER}"
+_PEARSON_SUMMARY = re.compile(
+    rf"Across [\d,]+ aligned rows, Pearson r\s*=\s*{_STAT_NUMBER},\s*"
+    rf"Spearman rho\s*=\s*{_STAT_NUMBER},\s*p\s*[=<≤]\s*{_STAT_NUMBER}\.\s*",
+    re.IGNORECASE,
+)
+_ANNOTATED_STATS = re.compile(
+    rf"\s*\(\s*{_R_P}\s*\)|"
+    rf"\bKruskal-Wallis p\s*[=<≤]\s*{_STAT_NUMBER}\s*,\s*|"
+    rf"\s*\(\s*(?:r\s*=|p\s*[=<≤])\s*{_STAT_NUMBER}\s*\)|"
+    rf"\b{_R_P}|(?:,\s*)?\b(?:r\s*=|p\s*[=<≤])\s*{_STAT_NUMBER}",
+    re.IGNORECASE,
+)
+
+
 def scalar(value):
     if value is None:
         return "Unavailable"
@@ -82,7 +98,8 @@ def scalar(value):
     if isinstance(value, float):
         return f"{value:,.4g}" if math.isfinite(value) else "Unavailable"
     if isinstance(value, str):
-        return re.sub(r"<[^>]+>", " ", value).strip()
+        text = re.sub(r"<[^>]+>", " ", value)
+        return _ANNOTATED_STATS.sub("", _PEARSON_SUMMARY.sub("", text)).strip()
     return str(value)
 
 
@@ -274,7 +291,7 @@ def agent_console(payload, solution_code=None):
             body = [
                 report_tile(f"{name} (Recommended)" if scenario.get("Recommended") else name,
                             subtitle=supporting(scalar(scenario.get("Title"))), controls=[
-                    *[supporting(scalar(scenario[key])) for key in ("Horizon", "Proposal Source") if scenario.get(key)],
+                    *([supporting(scalar(scenario["Horizon"]))] if scenario.get("Horizon") else []),
                     *([heading("Owner", 13), ft.Text(scalar(scenario["Owner"]), selectable=True)]
                       if scenario.get("Owner") else []),
                     *[ft.Text(f"• {scalar(step)}", selectable=True) for step in (scenario.get("Steps") or [])],

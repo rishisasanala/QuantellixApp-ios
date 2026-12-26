@@ -2,12 +2,18 @@
 
 They check the iOS workflows end to end and that every result tab shows the
 same values and text as the Android app.
+
+They never call the live SriyaAI services: every network call is blocked, and
+the sign-in and credit replies are fakes, so no license is created, no credit
+is spent and Stripe is never opened.
 """
 import ast
 import asyncio
 import dataclasses
+import json
 import os
 import re
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -16,6 +22,8 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import flet as ft
 
+import credits
+import license_login
 import main_ios
 import presentation
 import presentation_ios
@@ -23,21 +31,86 @@ from analysis import CATALOGUE, TABS, run_other, run_sell
 from sample_data import delivery_sample
 
 SHELL = os.environ.get("SRIYA_TEST_SHELL") == "1"
+TIMELINE = 2  # workspace: brand, credit bar, timeline, account screens, chat bar
+EMAIL, KEY = "tester@example.com", "SRAI-TEST-1234-ABCD"
+NO_NETWORK = []
+TEMP_FOLDERS = []
 
 
-def build(platform=ft.PagePlatform.IOS, cache_dir=None, module=main_ios):
+def setUpModule():
+    # Any request to the license or credit service fails the test.
+    for module in (credits, license_login):
+        guard = patch.object(module, "build_opener", side_effect=AssertionError("network call in a test"))
+        guard.start()
+        NO_NETWORK.append(guard)
+
+
+def tearDownModule():
+    for guard in NO_NETWORK:
+        guard.stop()
+    for folder in TEMP_FOLDERS:
+        folder.cleanup()
+
+
+def build(platform=ft.PagePlatform.IOS, cache_dir=None, module=main_ios, folder=None):
+    """Start the app on a fake page. Its private files go to a temporary folder."""
     page = Mock(spec=ft.Page)
     page.platform = platform
     page.web = False
     page.width, page.height = 390, 844
     page.views = [Mock()]
+    if folder is None:
+        TEMP_FOLDERS.append(TemporaryDirectory(ignore_cleanup_errors=True))
+        folder = TEMP_FOLDERS[-1].name
+    page.folder = Path(folder)
     storage = Mock()
-    storage.get_application_cache_directory = AsyncMock(return_value=str(cache_dir or "."))
+    storage.get_application_cache_directory = AsyncMock(return_value=str(cache_dir or page.folder / "cache"))
+    storage.get_application_support_directory = AsyncMock(return_value=str(page.folder / "support"))
     with patch.object(module.ft, "StoragePaths", return_value=storage), \
             patch.object(module.ft, "HapticFeedback", return_value=Mock()):
         module.main(page)
     workspace = page.add.call_args.args[0].content.content
     return page, workspace
+
+
+def scheduled(page, name):
+    """The last task the app handed to page.run_task with this name."""
+    return next(call.args for call in reversed(page.run_task.call_args_list)
+                if getattr(call.args[0], "__name__", "") == name)
+
+
+def run_scheduled(page, name):
+    function, *args = scheduled(page, name)
+    asyncio.run(function(*args))
+
+
+def login_screen(page):
+    return page.add.call_args.args[1]
+
+
+def sign_in(page, email=EMAIL, key=KEY):
+    """Sign in on the app's sign-in screen, with the license check faked."""
+    screen = login_screen(page)
+    field = lambda label: next(c for c in walk(screen) if isinstance(c, ft.TextField) and c.label == label)
+    field("Email address").value = email
+    field("License key").value = key
+    button = next(c for c in walk(screen) if isinstance(c, ft.Button) and c.content == "Sign In")
+    with patch.object(license_login, "verify_license") as verify:
+        asyncio.run(button.on_click(None))
+    return verify
+
+
+def balance(available):
+    return {"ok": True, "available": available}
+
+
+LEDGER = {
+    "ok": True, "available": 4, "used_total": 1,
+    "lots": [{"pack_qty": 5, "remaining": 4, "purchased_at": "2026-12-01T10:00:00+00:00",
+              "expires_at": "2026-12-31T10:00:00+00:00"}],
+    "used": [{"run_id": "r1", "solution_name": "reduce_delivery_lead_time", "solution_code": "E4",
+              "consumed_at": "2026-12-02T09:30:00+00:00", "report_ref": "ref-1"}],
+}
 
 
 def children(control):
@@ -75,6 +148,8 @@ def shown_text(control):
         elif isinstance(item, (ft.Button, ft.TextButton, ft.OutlinedButton, ft.CupertinoFilledButton)) \
                 and isinstance(item.content, str):
             strings.append(item.content)
+        elif isinstance(item, (ft.Checkbox, ft.Radio)) and isinstance(item.label, str) and item.label:
+            strings.append(item.label)
     return strings
 
 
@@ -96,8 +171,9 @@ class IOSAppTests(TestCase):
 
     def test_primary_actions_are_filled_ios_buttons(self):
         _, workspace = build()
-        filled = {c.content for c in find(workspace, lambda c: isinstance(c, ft.CupertinoFilledButton))}
-        self.assertEqual(filled, {"Choose file", "Run analysis", "Remove"})
+        filled = {c.content if isinstance(c.content, str) else c.content.value
+                  for c in find(workspace, lambda c: isinstance(c, ft.CupertinoFilledButton))}
+        self.assertEqual(filled, {"Choose file", "Run analysis", "Remove", "Sign Out"})
 
     def test_no_key_screen_as_on_android(self):
         """Like Android, the key is read in the background; nothing on screen asks for it."""
@@ -105,7 +181,8 @@ class IOSAppTests(TestCase):
             with self.subTest(key_set=bool(key)), TemporaryDirectory() as cache, \
                     patch.dict("os.environ", {"SRIYA_PROVIDER_API_KEY": key, "SRIYA_UI_SCENE": ""}):
                 page, workspace = build(cache_dir=cache)
-                asyncio.run(page.run_task.call_args.args[0]())  # load_connection
+                sign_in(page)
+                run_scheduled(page, "load_connection")
                 words = shown_text(workspace)
                 for hidden in ("Connect", "Agent on", "Agent connection"):
                     self.assertNotIn(hidden, words)
@@ -120,7 +197,7 @@ class IOSAppTests(TestCase):
                 for workspace in (android, ios):
                     target = find(workspace, lambda c: c.data == name and getattr(c, "on_click", None))[0]
                     target.on_click(SimpleNamespace(control=target))
-                timeline_a, timeline_i = android.controls[1], ios.controls[1]
+                timeline_a, timeline_i = android.controls[TIMELINE], ios.controls[TIMELINE]
                 # Title, subtitle, form heading and field labels are Android's wording.
                 for text_value in shown_text(timeline_a.controls[0]) + [timeline_a.controls[1].value]:
                     self.assertIn(text_value, shown_text(timeline_i))
@@ -136,7 +213,7 @@ class IOSAppTests(TestCase):
     def assert_layout_scrolls(self, workspace):
         """In the scrolling page, nothing may expand vertically: Flutter cannot give it a
         height, and the whole page collapses (seen on the simulator as overlapping text)."""
-        timeline = workspace.controls[1]
+        timeline = workspace.controls[TIMELINE]
         for column in find(timeline, lambda c: isinstance(c, ft.Column)):
             for child in column.controls:
                 self.assertFalse(getattr(child, "expand", False),
@@ -172,11 +249,12 @@ class IOSAppTests(TestCase):
         """Sell 2 Ship, as on Android: sample data, then module, solution and Run; then every tab."""
         with patch.dict("os.environ", {"SRIYA_PROVIDER_API_KEY": ""}):
             page, workspace = build()
+        sign_in(page)
         sell = find(workspace, lambda c: isinstance(c, ft.Container) and c.data == "Sell 2 Ship")[0]
         sell.on_click(SimpleNamespace(control=sell))
         asyncio.run(labelled(workspace, ft.TextButton, "Try with sample data").on_click(None))
 
-        timeline = workspace.controls[1]
+        timeline = workspace.controls[TIMELINE]
         output = timeline.controls[-1]
         self.assertFalse(output.controls)  # sample data no longer starts the analysis
         run = labelled(workspace, ft.CupertinoFilledButton, "Run analysis")
@@ -188,12 +266,24 @@ class IOSAppTests(TestCase):
         solution.value = "E4"
         solution.on_select(SimpleNamespace(control=solution))
         self.assertFalse(run.disabled)
-        asyncio.run(run.on_click(None))
+        with patch.object(main_ios, "fetch_credits", return_value=balance(3)) as fetch, \
+                patch.object(main_ios, "consume_credit", return_value=balance(2)) as consume:
+            asyncio.run(run.on_click(None))
         shown = shown_text(timeline)
         for done in ("Data Cleaning is Completed", "E4(Reduce Delivery Lead Time) is Completed",
-                     "Agentic Summary is Completed"):
+                     "Agentic Summary is Completed",
+                     "Your analysis has been completed. Review the results or ask for an explanation of any finding"):
             self.assertIn(done, shown)
         self.assertTrue(output.controls, timeline.controls[-2].value)  # status explains a failure
+        # As on Android: the balance is checked first, then one credit is spent for the run.
+        fetch.assert_called_once_with((EMAIL, KEY))
+        consume.assert_called_once()
+        identity, run_id, slug = consume.call_args.args
+        self.assertEqual((identity, slug), ((EMAIL, KEY), "reduce_delivery_lead_time"))
+        self.assertIn("Credits: 2 remaining", shown_text(workspace.controls[1]))
+        # ...and the report is kept on the phone for My Account.
+        saved = page.folder / "support" / "sriyaai" / "reports" / sha256(EMAIL.encode()).hexdigest() / f"{run_id}.json"
+        self.assertEqual(json.loads(saved.read_text(encoding="utf-8"))["code"], "E4")
         tabs = output.controls[1].controls
         self.assertEqual([tab.content.value for tab in tabs], list(TABS))
         self.assert_layout_scrolls(workspace)
@@ -237,13 +327,16 @@ class IOSAppTests(TestCase):
             return find(workspace, lambda c: isinstance(c, ft.Dropdown) and c.label == "Target Column")[0]
 
         with patch.dict("os.environ", {"SRIYA_PROVIDER_API_KEY": ""}):
-            _, android = build(platform=ft.PagePlatform.ANDROID, module=__import__("main"))
+            android_page, android = build(platform=ft.PagePlatform.ANDROID, module=__import__("main"))
             page, workspace = build()
+        sign_in(android_page)
+        sign_in(page)
         menu_a, menu = open_other(android), open_other(workspace)
         # Same columns, same order, same "column · Regression/Classification" captions as Android.
         self.assertTrue(menu.options)
         self.assertEqual([(o.key, o.text) for o in menu.options], [(o.key, o.text) for o in menu_a.options])
-        self.assertIn("Choose Your Target", shown_text(workspace.controls[1]))
+        self.assertIn("Choose Your Target", shown_text(workspace.controls[TIMELINE]))
+        self.assertIn("1 credit per successful analysis", shown_text(workspace.controls[TIMELINE]))
 
         name = "lead_time_days"
         for dropdown in (menu_a, menu):
@@ -251,16 +344,189 @@ class IOSAppTests(TestCase):
             dropdown.on_select(SimpleNamespace(control=dropdown))
         caption = next(c for c in find(workspace, lambda c: isinstance(c, ft.Text))
                        if c.value and c.value.endswith("Choose an optimization goal."))
-        self.assertIn(caption.value, shown_text(android.controls[1]))
+        self.assertIn(caption.value, shown_text(android.controls[TIMELINE]))
         self.assertEqual(menu.value, name)
 
         increase = next(c for c in find(workspace, lambda c: isinstance(c, ft.Container) and c.on_click)
                         if c.data == "Increase")
-        asyncio.run(increase.on_click(SimpleNamespace(control=increase)))
+        with patch.object(main_ios, "fetch_credits", return_value=balance(1)), \
+                patch.object(main_ios, "consume_credit", return_value=balance(0)) as consume:
+            asyncio.run(increase.on_click(SimpleNamespace(control=increase)))
+        # The custom target is solution C1, named as on Android.
+        self.assertIn("C1(Improving lead_time_days) is Completed", shown_text(workspace.controls[TIMELINE]))
+        consume.assert_called_once()
 
-        output = workspace.controls[1].controls[-1]
-        self.assertTrue(output.controls, workspace.controls[1].controls[-2].value)
+        output = workspace.controls[TIMELINE].controls[-1]
+        self.assertTrue(output.controls, workspace.controls[TIMELINE].controls[-2].value)
         self.assertEqual([t.content.value for t in output.controls[1].controls], list(TABS))
+
+
+class SignInAndCreditsTests(TestCase):
+    """The license sign-in, credits and account screens added to Android, on iOS."""
+
+    def both(self):
+        android = build(platform=ft.PagePlatform.ANDROID, module=__import__("main"))
+        ios = build()
+        return android, ios
+
+    def test_opens_on_androids_sign_in_screen(self):
+        (android_page, _), (page, _) = self.both()
+        for each in (android_page, page):
+            run_scheduled(each, "restore_sign_in")  # nothing saved yet
+        app, login = page.add.call_args.args
+        self.assertTrue(login.visible)
+        self.assertFalse(app.visible)
+        # The same screen as Android, word for word, in Android's colors with Material fields.
+        self.assertEqual(shown_text(login), shown_text(login_screen(android_page)))
+        for words in ("Activate Your License",
+                      "Sign in with the email address and license key registered with SriyaAI.",
+                      "Sign In", "Create Account / Get a License", "Open Your Account",
+                      "Create a free lifetime license with your work email.", "Create Lifetime License",
+                      "Your Lifetime Activation Key",
+                      "Save this key with your work email. You’ll need both to sign in.",
+                      "Copy Key", "Continue to Sign In", "Back to Sign In"):
+            self.assertIn(words, shown_text(login))
+        self.assertFalse(login.content.adaptive)
+        self.assertEqual(login.theme.color_scheme.primary, "#2563EB")
+        labels = [c.label for c in walk(login) if isinstance(c, ft.TextField)]
+        self.assertEqual(labels, ["Email address", "License key", "Work email"])
+
+    def test_wrong_license_shows_the_servers_message(self):
+        page, _ = build()
+        screen = login_screen(page)
+        for field in (c for c in walk(screen) if isinstance(c, ft.TextField)):
+            field.value = "x"
+        button = next(c for c in walk(screen) if isinstance(c, ft.Button) and c.content == "Sign In")
+        asyncio.run(button.on_click(None))  # "x" is not an email: rejected before any request
+        self.assertIn("Enter a valid email address.", shown_text(screen))
+        self.assertFalse(page.add.call_args.args[0].visible)
+
+    def test_sign_in_is_remembered_until_sign_out(self):
+        page, workspace = build()
+        verify = sign_in(page)
+        verify.assert_called_once_with(EMAIL, KEY)
+        app, login = page.add.call_args.args
+        self.assertTrue(app.visible)
+        self.assertFalse(login.visible)
+        # As on Android, the sign-in is kept in the app's private folder (iOS: Application Support).
+        session = page.folder / "support" / "sriyaai" / "verified-license.json"
+        self.assertEqual(json.loads(session.read_text(encoding="utf-8")), [EMAIL, KEY])
+
+        again, _ = build(folder=page.folder)
+        run_scheduled(again, "restore_sign_in")
+        self.assertTrue(again.add.call_args.args[0].visible)
+        self.assertFalse(again.add.call_args.args[1].visible)
+
+        sign_out = next(c for c in walk(workspace) if isinstance(c, ft.CupertinoFilledButton)
+                        and getattr(c.content, "value", None) == "Sign Out")
+        self.assertEqual(sign_out.bgcolor, "#B91C1C")  # Android's red
+        asyncio.run(sign_out.on_click(SimpleNamespace(control=sign_out)))
+        self.assertFalse(session.exists())
+        self.assertFalse(app.visible)
+        self.assertTrue(login.visible)
+
+    def test_no_credit_means_no_analysis(self):
+        page, workspace = build()
+        sign_in(page)
+        sell = find(workspace, lambda c: isinstance(c, ft.Container) and c.data == "Sell 2 Ship")[0]
+        sell.on_click(SimpleNamespace(control=sell))
+        asyncio.run(labelled(workspace, ft.TextButton, "Try with sample data").on_click(None))
+        stage = find(workspace, lambda c: isinstance(c, ft.Dropdown) and c.label == "Choose A Module")[0]
+        stage.value = next(row["category_label"] for row in CATALOGUE if row["badge"] == "E4")
+        stage.on_select(SimpleNamespace(control=stage))
+        solution = find(workspace, lambda c: isinstance(c, ft.Dropdown) and c.hint_text == "Select A Solution")[0]
+        # Each solution in the menu, and the Solution heading, carry Android's "1 credit" badge.
+        self.assertTrue(all("1 credit" in shown_text(option.content) for option in solution.options))
+        solution.value = "E4"
+        solution.on_select(SimpleNamespace(control=solution))
+        with patch.object(main_ios, "fetch_credits", return_value=balance(0)), \
+                patch.object(main_ios, "consume_credit") as consume, \
+                patch.object(main_ios, "run_sell") as engine:
+            asyncio.run(labelled(workspace, ft.CupertinoFilledButton, "Run analysis").on_click(None))
+        engine.assert_not_called()
+        consume.assert_not_called()
+        self.assertIn("You need one available credit to run this analysis.", shown_text(workspace.controls[TIMELINE]))
+        self.assertIn("Credits: 0 remaining", shown_text(workspace.controls[1]))
+
+    def test_account_screens_match_android(self):
+        (android_page, android), (page, ios) = self.both()
+        for each_page, workspace, module in ((android_page, android, __import__("main")), (page, ios, main_ios)):
+            sign_in(each_page)
+            with patch.object(module, "fetch_credits", return_value=balance(4)):
+                run_scheduled(each_page, "refresh_credits")
+        self.assertEqual(shown_text(ios.controls[1]), shown_text(android.controls[1]))
+        self.assertIn("Credits: 4 remaining", shown_text(ios.controls[1]))
+        self.assertIn("My Account", shown_text(ios.controls[1]))
+
+        def press(workspace, module, choose):
+            """Tap a control on the account screens, with the credit service faked."""
+            with patch.object(module, "fetch_credits", return_value=balance(4)), \
+                    patch.object(module, "fetch_credit_ledger", return_value=json.loads(json.dumps(LEDGER))):
+                control = next(c for c in walk(workspace) if getattr(c, "on_click", None) and choose(c))
+                asyncio.run(control.on_click(SimpleNamespace(control=control)))
+            return shown_text(workspace.controls[3])
+
+        def open_section(workspace, module, button_text=None):
+            if button_text is None:
+                return press(workspace, module, lambda c: getattr(c, "content", None) == "My Account")
+            on_account_screen = {id(c) for c in walk(workspace.controls[3])}
+            return press(workspace, module, lambda c: id(c) in on_account_screen
+                         and getattr(c, "content", None) == button_text)
+
+        def back(workspace, module):
+            press(workspace, module, lambda c: getattr(c.on_click, "__name__", "") == "account_back")
+
+        expected = {
+            None: ["My Account", "Go to Workspace", "Buy Credits", "Credit Ledger", "Login Email", EMAIL,
+                   "License Key", "•••• ABCD", "Available Credits", "4", "Earliest Credit Expiry", "2026-12-31",
+                   "Your Dashboards (History)", "1 credits used", "View Solution", "Agentic Action Console"],
+            "Credit Ledger": ["Credit Ledger", "4 Available Credits", "By Purchase / Expiry",
+                              "Pack of 5 · 4 Remaining", "Purchased: 2026-12-01", "Expires: 2026-12-31",
+                              "Used Credits"],
+            "Buy Credits": ["Buy Credits", "One credit per solution. Packs expire after 30 days.",
+                            "Read Credit Terms", "I agree to the Credit Terms", "Continue to Stripe",
+                            "1 credit · $1,000.00 USD", "10 credits · $8,500.00 USD"],
+        }
+        for section, words in expected.items():
+            with self.subTest(section=section or "My Account"):
+                android_text = open_section(android, __import__("main"), section)
+                ios_text = open_section(ios, main_ios, section)
+                self.assertEqual(ios_text, android_text)
+                for word in words:
+                    self.assertIn(word, ios_text)
+                if section == "Buy Credits":
+                    stripe = labelled(ios, ft.CupertinoFilledButton, "Continue to Stripe")
+                    self.assertTrue(stripe.disabled)  # until the terms are accepted, as on Android
+                    terms = next(c for c in walk(ios.controls[3]) if getattr(c, "content", None) == "Read Credit Terms")
+                    self.assertEqual(terms.url, "https://sriya-unified.onrender.com/portal/terms/")
+                if section is not None:  # Back returns to My Account
+                    back(ios, main_ios)
+                    back(android, __import__("main"))
+                    self.assertIn("Your Dashboards (History)", shown_text(ios.controls[3]))
+
+        # Go to Workspace returns to the analysis screen.
+        open_section(ios, main_ios)
+        labelled(ios, ft.CupertinoFilledButton, "Go to Workspace").on_click(None)
+        self.assertTrue(ios.controls[TIMELINE].visible)
+        self.assertFalse(ios.controls[3].visible)
+
+    def test_ci_scenes_never_reach_the_live_services(self):
+        originals = (main_ios.fetch_credits, main_ios.fetch_credit_ledger, main_ios.consume_credit)
+        try:
+            main_ios.use_ci_credits()
+            self.assertEqual(main_ios.fetch_credits(None)["available"], 5)
+            self.assertEqual(main_ios.consume_credit(None, "run", "slug")["available"], 4)
+            ledger = main_ios.fetch_credit_ledger(None)
+            self.assertEqual(ledger["used_total"], 1)
+            self.assertEqual(ledger["lots"][0]["remaining"], 4)
+        finally:
+            main_ios.fetch_credits, main_ios.fetch_credit_ledger, main_ios.consume_credit = originals
+        # A scene launch skips the saved sign-in and never shows a real account.
+        with patch.dict("os.environ", {"SRIYA_UI_SCENE": "login"}):
+            page, _ = build()
+        names = [getattr(call.args[0], "__name__", "") for call in page.run_task.call_args_list]
+        self.assertNotIn("restore_sign_in", names)
+        self.assertIn("show_scene", names)
 
 
 class SameWordingAndIconsAsAndroidTests(TestCase):

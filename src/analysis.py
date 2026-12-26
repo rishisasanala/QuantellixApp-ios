@@ -186,6 +186,53 @@ def _recommended_action(action):
     return result
 
 
+def format_saved_console(agentic, anomalies, code):
+    drivers = agentic.get("agentic_interpret_drivers") or []
+    impact = agentic.get("agentic_propagation_info") or {}
+    related = {
+        title: [{"title": entry.get("dashboard_name") or entry.get("dashboard_code"),
+                 "text": entry.get("detail")}
+                for entry in impact.get(f"{key}_items", []) if isinstance(entry, dict)
+                and (entry.get("dashboard_name") or entry.get("dashboard_code")) and entry.get("detail")]
+        for key, title in (("upstream", "Upstream"), ("downstream", "Downstream"))
+    }
+    driver_names = ("PRIMARY DRIVER #1", "SYSTEMIC DRIVER #2", "OPERATIONAL CONTRIBUTOR #3")
+    console = {
+        "Deep Search": {name.title(): anomalies.get(name) for name in ("what", "when", "where")},
+        "Interpret": {
+            rank: {
+                "name": driver.get("name"),
+                "Detailed Finding": driver.get("detailed_finding") or driver.get("finding"),
+                "Remediation Pivot": driver.get("remediation_pivot"),
+            }
+            for rank, driver in zip(driver_names, drivers)
+        },
+        **({"Reason": related} if code != "C1" else {}),
+        "Explore": {
+            f"Scenario {item['level']}": {
+                "Title": item.get("title"),
+                "Recommended": True if item.get("is_recommended") else None,
+                "Horizon": item.get("horizon"),
+                "Owner": item.get("owner"),
+                "Steps": item.get("bullets"),
+                "Trade-Off Evaluation": {
+                    label: item["trade_offs"][key]
+                    for key, label in (
+                        ("recovery", "Projected Recovery"),
+                        ("effort_cost", "Effort / Cost" if code == "C1" else "Effort / Capex"),
+                        ("timeline", "Implementation"),
+                        ("confidence", "AI Feasibility"),
+                    )
+                    if (item.get("trade_offs") or {}).get(key)
+                },
+            }
+            for item in (agentic.get("agentic_remediation_scenarios") or [])
+            if isinstance(item, dict) and item.get("level") in {"L1", "L2", "L3"}
+        },
+    }
+    return console
+
+
 def run_sell(path: Path, code: str, *, target: str | None = None, direction: str = "Decrease",
              agent: HostedAgent | None = None, on_progress=None, csv_path: Path | None = None):
     """Run the bundled Sell-2-Ship workflow and collect display data before cleanup."""
@@ -239,50 +286,7 @@ def run_sell(path: Path, code: str, *, target: str | None = None, direction: str
             anomalies = get_step1_report(raw, code, run_id, work)
         finally:
             active_agent.reset(current)
-        drivers = agentic.get("agentic_interpret_drivers") or []
-        impact = agentic.get("agentic_propagation_info") or {}
-        related = {
-            title: [{"title": entry.get("dashboard_name") or entry.get("dashboard_code"),
-                     "text": entry.get("detail")}
-                    for entry in impact.get(f"{key}_items", []) if isinstance(entry, dict)
-                    and (entry.get("dashboard_name") or entry.get("dashboard_code")) and entry.get("detail")]
-            for key, title in (("upstream", "Upstream"), ("downstream", "Downstream"))
-        }
-        driver_names = ("PRIMARY DRIVER #1", "SYSTEMIC DRIVER #2", "OPERATIONAL CONTRIBUTOR #3")
-        console = {
-            "Deep Search": {name.title(): anomalies.get(name) for name in ("what", "when", "where")},
-            "Interpret": {
-                rank: {
-                    "name": driver.get("name"),
-                    "Detailed Finding": driver.get("detailed_finding") or driver.get("finding"),
-                    "Remediation Pivot": driver.get("remediation_pivot"),
-                }
-                for rank, driver in zip(driver_names, drivers)
-            },
-            **({"Reason": related} if code != "C1" else {}),
-            "Explore": {
-                f"Scenario {item['level']}": {
-                    "Title": item.get("title"),
-                    "Recommended": True if item.get("is_recommended") else None,
-                    "Proposal Source": {"llm": "AI-generated proposal", "template": "Template fallback proposal"}.get(item.get("generation_source")),
-                    "Horizon": item.get("horizon"),
-                    "Owner": item.get("owner"),
-                    "Steps": item.get("bullets"),
-                    "Trade-Off Evaluation": {
-                        label: item["trade_offs"][key]
-                        for key, label in (
-                            ("recovery", "Projected Recovery"),
-                            ("effort_cost", "Effort / Cost" if code == "C1" else "Effort / Capex"),
-                            ("timeline", "Implementation"),
-                            ("confidence", "AI Feasibility"),
-                        )
-                        if (item.get("trade_offs") or {}).get(key)
-                    },
-                }
-                for item in (agentic.get("agentic_remediation_scenarios") or [])
-                if isinstance(item, dict) and item.get("level") in {"L1", "L2", "L3"}
-            },
-        }
+        console = format_saved_console(agentic, anomalies, code)
         recommendation = _recommended_action(dashboard.get("recommended_action"))
         eda = _eda(raw)
         summary = agent1["eda_summary"]

@@ -9,21 +9,29 @@ The iOS-only changes are marked "iOS:":
     Human Interface Guidelines; the workflow handlers are Android's.
   * Provider key: as on Android, read in the background (environment or a key
     built into the app); there is no key screen.
-  * Haptics, scroll-to-results and screenshot scenes for the CI build.
+  * Haptics, scroll-to-results and screenshot scenes for the CI build. The scenes
+    use a CI test account with offline credit replies, never the live services.
+  * Sign-in (license_login.py), credits (credits.py) and the account screens are
+    Android's, shared unchanged; the sign-in screen keeps Android's colors.
 Build with:  flet build ipa --module-name main_ios   (see IOS.md)
 """
 import asyncio
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import json
 import logging
 import os
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from types import SimpleNamespace
+from uuid import uuid4
 
 import flet as ft
 
-from analysis import CATALOGUE, MAX_BYTES, TABS, UPLOAD_LIMIT_MESSAGE, match_target, read_dataset, run_other, run_sell, suggested_targets, target_profile
+from analysis import _load_shell, _recommended_action, format_saved_console, CATALOGUE, MAX_BYTES, TABS, UPLOAD_LIMIT_MESSAGE, match_target, read_dataset, run_other, run_sell, suggested_targets, target_profile
+from credits import begin_checkout, consume_credit, fetch_credit_ledger, fetch_credits, fetch_saved_report
 from exporting import dashboard_pdf
+from license_login import _portal_origin, license_view
 # iOS: PDFs are built from Android's result views, so exports match Android exactly.
 from presentation import result_view as report_view
 from sample_data import delivery_sample
@@ -38,13 +46,59 @@ from presentation_ios import (
 
 logger = logging.getLogger(__name__)
 
+# iOS: Python on iOS may not find a system certificate store, so HTTPS (license
+# sign-in, credits) verifies servers with certifi's bundle (pyproject.toml,
+# [tool.flet.ios]). OpenSSL reads SSL_CERT_FILE whenever a connection is made.
+try:
+    import certifi
+    os.environ.setdefault("SSL_CERT_FILE", certifi.where())
+except ImportError:
+    pass
+
+# iOS: the CI build's screenshot scenes (see show_scene in main). "login" shows the
+# sign-in screen. The others sign in as a CI test account and use the offline credit
+# replies below, so a build never calls the live license and credit service: it never
+# creates a license, spends a credit or opens Stripe.
+UI_SCENES = {"login", "home", "form", "other", "results", "account"}
+CI_TEST_ACCOUNT = ("ci-test@example.com", "SRAI-CI00-TEST-0000")
+
+
+def use_ci_credits():
+    global fetch_credits, fetch_credit_ledger, consume_credit
+    state = {"available": 5, "used": []}
+    bought = datetime.now(timezone.utc)
+    expires = bought.replace(microsecond=0) + timedelta(days=30)
+
+    def balance(_identity):
+        return {"ok": True, "available": state["available"]}
+
+    def ledger(_identity):
+        lots = [{"pack_qty": 5, "remaining": state["available"],
+                 "purchased_at": bought.isoformat(), "expires_at": expires.isoformat()}]
+        return {**balance(None), "lots": lots, "used": list(state["used"]), "used_total": len(state["used"])}
+
+    def consume(_identity, run_id, slug):
+        state["available"] -= 1
+        state["used"].append({"run_id": run_id, "solution_name": slug,
+                              "consumed_at": datetime.now(timezone.utc).isoformat()})
+        return balance(None)
+
+    fetch_credits, fetch_credit_ledger, consume_credit = balance, ledger, consume
+
 
 def main(page: ft.Page):
     page.title = "SriyaAI"
     page.padding = 0
-    # iOS: the Aurora design is a light design.
+    # iOS: the Aurora design is a light design. The sign-in screen uses Android's
+    # theme below (android_theme), so it looks the same on both phones.
     page.theme = ft.Theme(color_scheme_seed=ACCENT, use_material3=True)
     page.theme_mode = ft.ThemeMode.LIGHT
+    android_theme = ft.Theme(color_scheme_seed="#2563EB", color_scheme=ft.ColorScheme(
+        primary="#2563EB", surface="#FFFFFF", on_surface="#0F172A",
+        surface_container_low="#E8EEF6", on_surface_variant="#475569",
+        outline_variant="#DCE5EF", primary_container="#EFF6FF", on_primary_container="#1D4ED8",
+        tertiary_container="#FEF9E7", on_tertiary_container="#754A13",
+    ))
     page.bgcolor = BACKGROUND
     # iOS: render buttons, switches and dialogs as native Cupertino controls.
     page.adaptive = True
@@ -60,7 +114,6 @@ def main(page: ft.Page):
     work = TemporaryDirectory(prefix="sriya-input-")
     file_path = None
     csv_path = Path(work.name) / "exports" / "sriya-master-dataset.csv"
-    csv_path.parent.mkdir()
     mode = None
     frame = None
 
@@ -236,9 +289,21 @@ def main(page: ft.Page):
     # iOS: filled dropdown styling.
     solution_style = dict(expand=True, filled=True, fill_color=FILL, border_radius=12, border_width=0)
     solution = ft.Dropdown(hint_text="Select A Solution", **solution_style)
+    def solution_credit_badge():
+        return ft.Container(
+            content=ft.Text("1 credit", size=11, color=ACCENT_INK, weight=ft.FontWeight.W_600),
+            bgcolor=ACCENT_SURFACE,
+            border_radius=8,
+            padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+        )
+
     # iOS: the dropdown stretches sideways inside a Row; expand inside a Column would
     # stretch it vertically in the scrolling page and break the layout.
-    solution_field = ft.Column([heading("Solution", 13), ft.Row([solution])], spacing=5)
+    solution_field = ft.Column([
+        ft.Row([heading("Solution", 13), solution_credit_badge()],
+               alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+        ft.Row([solution]),
+    ], spacing=5)
     form_heading = heading("Add your data", 18)
 
     def selected_solution():
@@ -262,7 +327,14 @@ def main(page: ft.Page):
     def set_stage(_=None):
         nonlocal solution
         options = [
-            ft.DropdownOption(key=row["badge"], text=f'{row["badge"]} · {row["display_name"]}')
+            ft.DropdownOption(
+                key=row["badge"],
+                text=f'{row["badge"]} · {row["display_name"]}',
+                content=ft.Row([
+                    ft.Text(f'{row["badge"]} · {row["display_name"]}', expand=True),
+                    solution_credit_badge(),
+                ], spacing=8),
+            )
             for row in CATALOGUE if row["category_label"] == stage.value
         ]
         solution = ft.Dropdown(hint_text="Select A Solution", options=options,
@@ -283,9 +355,7 @@ def main(page: ft.Page):
         if file_path is not None:
             file_path.unlink(missing_ok=True)
         file_path, frame = None, None
-        for exported_file in csv_path.parent.iterdir():
-            if exported_file.is_file():
-                exported_file.unlink(missing_ok=True)
+        csv_path.unlink(missing_ok=True)
         messages.controls.clear()
         composer.value = ""
         show_dataset()
@@ -312,7 +382,9 @@ def main(page: ft.Page):
 
     async def system_back(event):
         await event.control.confirm_pop(False)
-        if mode is not None:
+        if account_content.visible:
+            await account_back(event)
+        elif mode is not None:
             previous(event)
 
     def select_mode(event):
@@ -330,6 +402,7 @@ def main(page: ft.Page):
         choices.visible, form.visible, chat_bar.visible = False, True, True
         form_heading.value = "Choose a solution" if is_sell else "Add your data"
         stage.visible = solution_field.visible = is_sell
+        custom_credit_note.visible = not is_sell
         solution_section.visible = is_sell  # iOS: the module and solution card
         back.visible = True  # iOS
         stage.value = None
@@ -358,6 +431,7 @@ def main(page: ft.Page):
                 raise ValueError(UPLOAD_LIMIT_MESSAGE)
             candidate = Path(work.name) / Path(item.name).name
             def ingest():
+                candidate.parent.mkdir(parents=True, exist_ok=True)
                 if item.bytes is not None:
                     candidate.write_bytes(item.bytes)
                 elif item.path:
@@ -402,9 +476,16 @@ def main(page: ft.Page):
         nonlocal file_path, frame
         if progress.visible or file_path is not None:
             return
-        frame = delivery_sample()
-        file_path = Path(work.name) / "synthetic-delivery.csv"
-        frame.to_csv(file_path, index=False)
+        candidate = Path(work.name) / "synthetic-delivery.csv"
+        sample_frame = delivery_sample()
+        try:
+            candidate.parent.mkdir(parents=True, exist_ok=True)
+            sample_frame.to_csv(candidate, index=False)
+        except OSError:
+            status.value = "Could not load the sample dataset. Please try again."
+            page.update()
+            return
+        file_path, frame = candidate, sample_frame
         clear_report()
         show_dataset("Sample delivery data", len(frame))
         status.value = ""
@@ -510,6 +591,11 @@ def main(page: ft.Page):
     async def analyze(_):
         if file_path is None or progress.visible or choose.disabled:
             return
+        if not file_path.is_file():
+            clear_dataset()
+            status.value = "The temporary dataset is no longer available. Upload it again to continue."
+            page.update()
+            return
         selection = selected_solution() if mode == "Sell 2 Ship" else None
         if mode == "Sell 2 Ship" and selection is None:
             status.value = "Choose a Sell 2 Ship solution."
@@ -532,7 +618,11 @@ def main(page: ft.Page):
         last_stage = None
         current_step = None
         code = selection["badge"] if selection else "C1"
-        solution_name = selection["display_name"] if selection else f"Improving {target.value}"
+        if selection:
+            solution_name = selection["display_name"]
+        else:
+            action = "Reducing" if direction.value == "Decrease" else "Improving"
+            solution_name = f"{action} {target.value}"
         solution_label = f"{code}({solution_name})"
         steps = {
             1: ("Validating and Cleaning Dataset", "Data Cleaning is Completed"),
@@ -570,11 +660,17 @@ def main(page: ft.Page):
         stage.disabled = solution.disabled = column_menu.disabled = True
         progress.visible = True
         clear_report()
-        csv_path.unlink(missing_ok=True)
         status.value = ""
         messages.controls.append(panel(activity))
         page.update()
         try:
+            balance = await asyncio.to_thread(fetch_credits, identity)
+            show_credits(balance)
+            if not balance["available"]:
+                raise ValueError("You need one available credit to run this analysis.")
+            credit_run_id = uuid4().hex
+            csv_path.parent.mkdir(parents=True, exist_ok=True)
+            csv_path.unlink(missing_ok=True)
             if mode == "Sell 2 Ship":
                 result = await asyncio.to_thread(run_sell, file_path, code,
                                                  agent=agent, on_progress=report_progress, csv_path=csv_path)
@@ -582,8 +678,23 @@ def main(page: ft.Page):
                 result = await asyncio.to_thread(run_other, file_path, target.value, direction.value,
                                                  agent=agent, on_progress=report_progress, csv_path=csv_path)
             finish_stage()
+            try:
+                await save_device_report(credit_run_id, code, solution_name, result)
+            except (OSError, ValueError, TypeError):
+                logger.exception("Could not save report on this device")
+                chat_message("This report could not be saved on your device.")
+            from portal.sxi_engine import get_solution_config
+            slug = (get_solution_config(code.lower()) or {}).get("slug", code.lower())
+            try:
+                charged = await asyncio.to_thread(consume_credit, identity, credit_run_id, slug)
+            except ValueError as error:
+                status.value = f"Analysis completed. Credit confirmation failed. {error}"
+                credit_sync.value = "Refresh to confirm the latest balance."
+                show_results(result, code)
+                return
+            show_credits(charged)
             status.value = "Analysis complete"
-            chat_message("Your analysis is complete. Review the results or ask for an explanation of a finding.")
+            chat_message("Your analysis has been completed. Review the results or ask for an explanation of any finding")
             show_results(result, code)
             await tap_feedback(strong=True)  # iOS
         except ValueError as error:
@@ -603,6 +714,8 @@ def main(page: ft.Page):
             solution.disabled = not solution.options
             sync_run()
             page.update()
+            if report is not None:
+                page.run_task(refresh_credits)
 
     async def submit(_):
         question = (composer.value or "").strip()
@@ -656,12 +769,14 @@ def main(page: ft.Page):
         page.update()
 
     # iOS: filled buttons for the main actions.
-    def ios_button(text_value, icon=None, on_click=None, data=None, disabled=False, light=False, visible=True):
+    # A color, when given, is Android's button color (as on Sign Out and Buy Credits).
+    def ios_button(text_value, icon=None, on_click=None, data=None, disabled=False, light=False, visible=True,
+                   color=None):
         return ft.CupertinoFilledButton(
             text_value, icon=icon, on_click=on_click, data=data, disabled=disabled, visible=visible,
-            bgcolor=ACCENT_SOFT if light else ACCENT,
-            color=ACCENT if light else "#FFFFFF",
-            icon_color=ACCENT if light else "#FFFFFF",
+            bgcolor=color or (ACCENT_SOFT if light else ACCENT),
+            color=ACCENT if light and not color else "#FFFFFF",
+            icon_color=ACCENT if light and not color else "#FFFFFF",
             disabled_bgcolor="#D9D8F2", border_radius=14,
             padding=ft.Padding.symmetric(horizontal=18, vertical=12),
         )
@@ -764,14 +879,143 @@ def main(page: ft.Page):
         ], spacing=14),
         file_actions,
     ], spacing=12))
+    custom_credit_note = supporting("1 credit per successful analysis")
     form.controls[:] = [
         ft.Container(content=form_heading, padding=ft.Padding.only(left=4)),
         solution_section,
         upload_card,
         target, direction,
+        ft.Container(content=custom_credit_note, padding=ft.Padding.only(left=4)),
         ft.Row([run]),
     ]
-    # iOS: compact navigation bar with the app mark.
+    identity = None
+    credit_summary = supporting("Checking credits…")
+    credit_sync = supporting("")
+    latest_balance = None
+
+    async def session_path():
+        cache = Path(await storage.get_application_cache_directory())
+        directory = cache.parent / "no_backup" if page.platform == ft.PagePlatform.ANDROID else (
+            Path(await storage.get_application_support_directory()) / "sriyaai"
+        )
+        return directory / "verified-license.json"
+
+    async def device_report_folder(account):
+        private_folder = (await session_path()).parent
+        account_folder = sha256(account[0].strip().lower().encode()).hexdigest()
+        return private_folder / "reports" / account_folder
+
+    async def save_device_report(run_id, code, name, results):
+        if page.web or identity is None:
+            return
+        folder = await device_report_folder(identity)
+
+        def write_report():
+            folder.mkdir(parents=True, exist_ok=True)
+            destination = folder / f"{run_id}.json"
+            draft = destination.with_suffix(".tmp")
+            try:
+                with draft.open("w", encoding="utf-8") as handle:
+                    json.dump({"code": code, "name": name, "results": results}, handle, default=str)
+                draft.replace(destination)
+            finally:
+                draft.unlink(missing_ok=True)
+
+        await asyncio.to_thread(write_report)
+
+    def show_credits(balance):
+        nonlocal latest_balance
+        latest_balance = balance["available"]
+        credit_summary.value = f"Credits: {latest_balance:,} remaining"
+        credit_sync.value = ""
+        page.update()
+
+    async def refresh_credits(_=None):
+        if identity is None or progress.visible or choose.disabled or credit_refresh.disabled:
+            return
+        current = identity
+        credit_refresh.disabled = True
+        page.update()
+        try:
+            balance = await asyncio.to_thread(fetch_credits, current)
+            if identity is not current or progress.visible:
+                return
+            show_credits(balance)
+        except ValueError as error:
+            if identity is current and not progress.visible:
+                if latest_balance is None:
+                    credit_summary.value = "Credits could not be loaded"
+                credit_sync.value = str(error)
+        finally:
+            credit_refresh.disabled = False
+            page.update()
+
+    def show_workspace():
+        login.visible = False
+        app.visible = True
+        page.run_task(load_connection)
+        page.run_task(refresh_credits)
+
+    async def signed_in(verified_identity):
+        nonlocal identity
+        identity = verified_identity
+        if not page.web:
+            try:
+                path = await session_path()
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with NamedTemporaryFile(mode="w", dir=path.parent, delete=False, encoding="utf-8") as handle:
+                    draft = Path(handle.name)
+                    json.dump(identity, handle)
+                try:
+                    draft.replace(path)
+                finally:
+                    draft.unlink(missing_ok=True)
+            except Exception:
+                status.value = "Signed in for this session. This device could not remember your sign-in."
+        show_workspace()
+
+    async def restore_sign_in():
+        nonlocal identity
+        if not page.web:
+            try:
+                path = await session_path()
+                saved = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(saved, list) and len(saved) == 2 and all(isinstance(item, str) and item for item in saved):
+                    identity = tuple(saved)
+            except Exception:
+                pass
+        if identity:
+            show_workspace()
+        else:
+            login.visible = True
+        page.update()
+
+    async def sign_out(event):
+        nonlocal identity, latest_balance
+        if progress.visible or choose.disabled:
+            return
+        choose.disabled = event.control.disabled = True
+        page.update()
+        try:
+            if not page.web:
+                (await session_path()).unlink(missing_ok=True)
+        except Exception:
+            status.value = "Could not clear the saved sign-in. Try signing out again."
+            return
+        finally:
+            choose.disabled = event.control.disabled = False
+            page.update()
+        identity = None
+        latest_balance = None
+        close_account()
+        credit_summary.value = "Checking credits…"
+        credit_sync.value = ""
+        previous(event)
+        app.visible = False
+        login.visible = True
+        page.update()
+
+    # iOS: compact navigation bar with the app mark and Android's Sign Out button.
     brand = ft.Container(
         padding=ft.Padding.only(left=4, right=0, top=2, bottom=2),
         content=ft.Row([
@@ -787,6 +1031,11 @@ def main(page: ft.Page):
                 text("SriyaAI", size=17, weight=ft.FontWeight.BOLD),
                 footnote("Decision Intelligence", size=11),
             ], spacing=0, expand=True),
+            ft.CupertinoFilledButton(
+                content=ft.Text("Sign Out", size=12, color="#FFFFFF", weight=ft.FontWeight.W_600),
+                on_click=sign_out, bgcolor="#B91C1C", height=32, border_radius=10,
+                padding=ft.Padding.symmetric(horizontal=10),
+            ),
         ], spacing=10, vertical_alignment=ft.CrossAxisAlignment.CENTER),
     )
     # iOS: iMessage-style composer.
@@ -819,19 +1068,395 @@ def main(page: ft.Page):
                           target_actions,
                           progress, status, output],
                          spacing=14, expand=True, scroll=ft.ScrollMode.AUTO)
-    workspace = ft.Column([brand, timeline, chat_bar], expand=True, spacing=10)
-    page.add(ft.SafeArea(content=ft.Container(content=workspace,
-                                              padding=ft.Padding.symmetric(horizontal=16, vertical=8)),
-                         expand=True))
+    account_section = None
+    account_content = ft.Column(visible=False, expand=True, scroll=ft.ScrollMode.AUTO, spacing=12)
+
+    def close_account(_=None):
+        nonlocal account_section
+        account_section = None
+        account_content.visible = False
+        account_button.visible = True
+        account_back_button.visible = False
+        timeline.visible = True
+        chat_bar.visible = mode is not None
+        page.update()
+
+    async def account_back(event):
+        if account_section == "account":
+            close_account()
+        else:
+            await open_credit_dashboard(event)
+
+    def show_account_view(title, *controls):
+        timeline.visible = chat_bar.visible = False
+        account_button.visible = False
+        account_back_button.visible = True
+        account_content.controls = ([heading(title, 22)] if title else []) + list(controls)
+        account_content.visible = True
+        page.update()
+
+    async def open_credit_dashboard(_, section="account"):
+        nonlocal account_section
+        if identity is None or choose.disabled or progress.visible:
+            return
+        account_section = section
+        current = identity
+        _load_shell()
+        from portal.pricing import CREDIT_VALIDITY_DAYS, list_packs
+
+        balance_text = heading("Checking available credits…", 17)
+        expiry = heading("—", 16)
+        use_text = supporting("Loading credit history…")
+        history = ft.Column(spacing=8)
+
+        async def open_saved(event, report_ref, kind):
+            nonlocal account_section
+            account_section = "saved"
+            title = "Agentic Action Console" if kind == "console" else "Previous Report"
+            show_account_view(None, ft.ProgressBar())
+            request_view = account_content.controls[-1]
+            try:
+                result = await asyncio.to_thread(fetch_saved_report, current, report_ref, kind)
+                if identity is not current or account_section != "saved" or account_content.controls[-1] is not request_view:
+                    return
+                saved = result["report"]
+                code = result["solution_code"]
+                if kind == "console":
+                    console = format_saved_console(saved["agentic"], saved["anomalies"], code)
+                    controls = [result_view("Agentic Summary", console, solution_code=code)]
+                else:
+                    target_name = saved.get("target_display") or "Target"
+                    unit = saved.get("kpi_unit") or ""
+                    score = {"solution": saved.get("solution_name"), "target": target_name,
+                             "goal": saved.get("direction"), "current_sxi": saved.get("current_sxi_score"),
+                             "target_sxi": saved.get("target_sxi_score")}
+                    for label, key in (("Current", "baseline_kpi"), ("Target", "optimized_kpi")):
+                        if saved.get(key) is not None:
+                            score[f"{label} {target_name}"] = f"{saved[key]} {unit}".strip()
+                    metrics = saved["metrics"]
+                    if "r2" in metrics:
+                        metrics["r2_score"] = metrics["r2"]
+                    formatted = {
+                        name.upper(): f"{metrics[name]} {'%' if name == 'wmape' else unit}".strip()
+                        for name in ("mae", "rmse", "wmape") if metrics.get(name) is not None
+                    }
+                    controls = [
+                        result_view("Score", score, solution_code=code),
+                        result_view("Predictions", {"metrics": metrics, "task_type": saved.get("task_type"),
+                                                    "formatted_errors": formatted}, solution_code=code),
+                        result_view("Improve", {"recommended_action": _recommended_action(saved["recommended_action"])},
+                                    solution_code=code),
+                    ]
+                show_account_view(None, *controls)
+            except (KeyError, ValueError, TypeError):
+                if identity is current and account_section == "saved" and account_content.controls[-1] is request_view:
+                    show_account_view(title, supporting("This saved view could not be loaded."))
+
+        def saved_actions(report_ref):
+            async def open_report(event):
+                await open_saved(event, report_ref, "report")
+
+            async def open_console(event):
+                await open_saved(event, report_ref, "console")
+
+            return ft.Row([
+                ft.TextButton("View Solution", on_click=open_report),
+                ft.TextButton("Agentic Action Console", on_click=open_console),
+            ], wrap=True)
+
+        device_entries = {}
+
+        async def load_device_reports():
+            if page.web:
+                return
+
+            async def open_device_report(path, initial_tab):
+                nonlocal account_section
+                account_section = "saved"
+                loading = ft.ProgressBar()
+                show_account_view(None, loading)
+                try:
+                    saved = await asyncio.to_thread(lambda: json.loads(path.read_text(encoding="utf-8")))
+                    if identity is not current or account_section != "saved" or account_content.controls[-1] is not loading:
+                        return
+                    tabs = saved["results"]
+                    code = saved["code"]
+                    body = ft.Column()
+                    def change_tab(tab):
+                        body.controls = [result_view(tab, tabs[tab], solution_code=code)]
+                        for button in buttons:
+                            button.selected = button.data == tab
+                        page.update()
+
+                    buttons = [
+                        ft.Chip(label=ft.Text(tab), data=tab, on_select=lambda _, tab=tab: change_tab(tab))
+                        for tab in TABS if tab in tabs
+                    ]
+                    show_account_view(None, ft.Row(buttons, wrap=True), body)
+                    change_tab(initial_tab if initial_tab in tabs else next(iter(tabs)))
+                except (OSError, ValueError, KeyError, TypeError, StopIteration):
+                    if identity is current and account_section == "saved":
+                        show_account_view("Saved App Report", supporting("This saved report could not be opened."))
+
+            def report_card(path, title, code, modified, charged=False):
+                async def view_report(_):
+                    await open_device_report(path, "Score")
+
+                async def view_console(_):
+                    await open_device_report(path, "Agentic Summary")
+
+                return panel(ft.Column([
+                    ft.Row([ft.Container(content=heading(f"{code} · {title}", 15), expand=True),
+                            *([solution_credit_badge()] if charged else [])]),
+                    supporting(datetime.fromtimestamp(modified, timezone.utc).astimezone().strftime("%d %b %Y · %I:%M %p")),
+                    ft.Row([
+                        ft.TextButton("View Solution", on_click=view_report),
+                        ft.TextButton("Agentic Action Console", on_click=view_console),
+                    ], wrap=True),
+                ], spacing=6))
+
+            def read_index(folder):
+                entries = []
+                for path in folder.glob("*.json"):
+                    try:
+                        saved = json.loads(path.read_text(encoding="utf-8"))
+                        entries.append((path, saved["name"], saved["code"], path.stat().st_mtime))
+                    except (OSError, ValueError, TypeError, KeyError):
+                        continue
+                return sorted(entries, key=lambda entry: entry[3], reverse=True)
+
+            try:
+                folder = await device_report_folder(current)
+                entries = await asyncio.to_thread(read_index, folder)
+                if identity is not current or account_section != "account":
+                    return
+                device_entries.update({entry[0].stem: (entry, report_card) for entry in entries})
+            except OSError:
+                logger.exception("Could not load reports saved on this device")
+            page.update()
+
+        def show_usage(ledger):
+            entries = ledger.get("used")
+            history_available = isinstance(entries, list)
+            if not history_available:
+                entries = []
+            total = ledger.get("used_total", len(entries))
+            use_text.value = f"{total:,} credits used" if type(total) is int else f"{len(entries):,} entries"
+            if type(total) is int and total > len(entries):
+                use_text.value += f" · Showing the latest {len(entries):,}"
+            if not history_available:
+                use_text.value = "Shared credit history is unavailable."
+            cards = []
+            unmatched = dict(device_entries)
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                run_id = entry.get("run_id")
+                local = unmatched.pop(run_id, None) if isinstance(run_id, str) else None
+                if local:
+                    fields, make_card = local
+                    cards.append(make_card(*fields, charged=True))
+                    continue
+                name = str(entry.get("solution_name") or "Solution").replace("_", " ")
+                code = str(entry.get("solution_code") or "")
+                timestamp = entry.get("consumed_at")
+                try:
+                    date = datetime.fromisoformat(timestamp).astimezone().strftime("%d %b %Y · %I:%M %p")
+                except (ValueError, TypeError):
+                    date = "Date unavailable"
+                row = ft.Row([
+                    ft.Column([
+                        heading(f"{code} · {name}" if code else name, 15),
+                        supporting(date),
+                    ], expand=True, spacing=3),
+                    solution_credit_badge(),
+                ], spacing=8)
+                report_ref = entry.get("report_ref")
+                controls = [row]
+                if isinstance(report_ref, str) and report_ref:
+                    controls.append(saved_actions(report_ref))
+                cards.append(panel(ft.Column(controls, spacing=8)))
+            local_only = [make_card(*fields) for fields, make_card in unmatched.values()]
+            history.controls = (local_only + cards) or [supporting("No dashboard history yet.")]
+        purchases = ft.Column([supporting("Loading purchase packs…")], spacing=8)
+        feedback = supporting("")
+        packs = list_packs()
+        pack = ft.RadioGroup(value="1", content=ft.Column([
+            panel(ft.Radio(
+                value=item["sku"],
+                label=f"{item['label']} · ${item['paid_usd']:,.2f} USD",
+            )) for item in packs
+        ], spacing=8))
+        consent = ft.Checkbox(label="I agree to the Credit Terms", value=False)
+        loading = ft.ProgressBar(visible=False)
+
+        async def checkout(_):
+            if not consent.value or buy.disabled or identity is not current:
+                return
+            buy.disabled = reload.disabled = True
+            consent.disabled = pack.disabled = loading.visible = True
+            feedback.value = "Opening Stripe Checkout…"
+            page.update()
+            try:
+                url = await asyncio.to_thread(begin_checkout, current, pack.value)
+                await ft.UrlLauncher().launch_url(url)
+                feedback.value = "After payment, return to My Account to see your balance."
+            except ValueError as error:
+                feedback.value = str(error)
+            except Exception:
+                feedback.value = "Could not open Stripe Checkout. Try again."
+            finally:
+                reload.disabled = consent.disabled = pack.disabled = loading.visible = False
+                buy.disabled = not consent.value
+                page.update()
+
+        async def load_dashboard(_=None):
+            if reload.disabled or identity is not current:
+                return
+            reload.disabled = buy.disabled = True
+            page.update()
+            try:
+                balance = await asyncio.to_thread(fetch_credits, current)
+                if identity is not current:
+                    return
+                show_credits(balance)
+                balance_text.value = (f"{balance['available']:,}" if section == "account"
+                                      else f"{balance['available']:,} Available Credits")
+                try:
+                    ledger = await asyncio.to_thread(fetch_credit_ledger, current)
+                    if identity is not current:
+                        return
+                    show_usage(ledger)
+                    lots = ledger.get("lots")
+                    if not isinstance(lots, list):
+                        raise ValueError("Purchase details are currently unavailable.")
+                    dates = sorted(str(lot["expires_at"])[:10] for lot in lots
+                                   if isinstance(lot, dict) and lot.get("expires_at"))
+                    expiry.value = dates[0] if dates else "—"
+                    purchases.controls = [
+                        panel(ft.Column([
+                            supporting(f"Pack of {lot.get('pack_qty', '—')} · {lot.get('remaining', '—')} Remaining"),
+                            supporting(f"Purchased: {(lot.get('purchased_at') or '—')[:10]}"),
+                            supporting(f"Expires: {(lot.get('expires_at') or '—')[:10]}"),
+                        ], spacing=4))
+                        for lot in lots if isinstance(lot, dict)
+                    ] or [supporting("No available credit packs.")]
+                except ValueError:
+                    purchases.controls = [supporting("Purchase details are currently unavailable.")]
+                    if use_text.value == "Loading credit history…":
+                        show_usage({})
+            except ValueError as error:
+                purchases.controls = [supporting(str(error))]
+                if use_text.value == "Loading credit history…":
+                    show_usage({})
+                if latest_balance is None:
+                    balance_text.value = "Balance unavailable"
+                else:
+                    balance_text.value = f"{latest_balance:,} Last Confirmed Credits"
+            finally:
+                reload.disabled = False
+                buy.disabled = not consent.value
+                page.update()
+
+        def consent_changed(_):
+            buy.disabled = not consent.value or reload.disabled
+            page.update()
+
+        consent.on_change = consent_changed
+        buy = ios_button("Continue to Stripe", on_click=checkout, disabled=True)  # iOS: filled button
+        reload = ft.TextButton("Refresh", icon=ft.Icons.REFRESH, on_click=load_dashboard)
+        async def open_ledger(event):
+            await open_credit_dashboard(event, "ledger")
+
+        async def open_buy(event):
+            await open_credit_dashboard(event, "buy")
+
+        def summary_tile(label, value):
+            return ft.Container(
+                content=ft.Column([supporting(label), value], spacing=5),
+                bgcolor="#FEF9E7",  # iOS: Android's tile color (its theme's tertiary container)
+                border=ft.Border.all(1, LINE), border_radius=12, padding=12,
+                col={"xs": 6, "md": 3},
+            )
+
+        if section == "account":
+            show_account_view(
+                "My Account",
+                panel(ft.Column([
+                    ft.Row([  # iOS: filled buttons in Android's colors
+                        ios_button("Go to Workspace", on_click=close_account),
+                        ios_button("Buy Credits", on_click=open_buy, color="#047857"),
+                        ios_button("Credit Ledger", on_click=open_ledger, light=True),
+                    ], wrap=True, spacing=8, run_spacing=8),
+                    ft.ResponsiveRow([
+                        summary_tile("Login Email", ft.Text(current[0], color=INK, weight=ft.FontWeight.BOLD)),
+                        summary_tile("License Key", heading(f"•••• {current[1][-4:]}", 16)),
+                        summary_tile("Available Credits", balance_text),
+                        summary_tile("Earliest Credit Expiry", expiry),
+                    ], spacing=8, run_spacing=8),
+                ], spacing=14)),
+                ft.Column([heading("Your Dashboards (History)", 17), use_text], spacing=4),
+                history,
+            )
+        elif section == "ledger":
+            show_account_view(
+                "Credit Ledger",
+                panel(ft.Column([balance_text, supporting("Earliest Credit Expiry"), expiry], spacing=8)),
+                heading("By Purchase / Expiry", 17),
+                purchases,
+                panel(ft.Column([heading("Used Credits", 17), use_text], spacing=6)),
+                history,
+            )
+        else:
+            show_account_view(
+                "Buy Credits",
+                panel(ft.Column([
+                    balance_text, supporting("Earliest Credit Expiry"), expiry,
+                    supporting(f"One credit per solution. Packs expire after {CREDIT_VALIDITY_DAYS} days."),
+                ], spacing=8)),
+                pack,
+                panel(ft.Column([
+                    ft.TextButton("Read Credit Terms", url=f"{_portal_origin()}/portal/terms/"),
+                    consent, buy, loading, feedback,
+                ], spacing=8)),
+            )
+        if section == "account":
+            await load_device_reports()
+            show_usage({})
+            use_text.value = "Loading credit history…"
+        await load_dashboard()
+
+    credit_refresh = ft.IconButton(ft.Icons.REFRESH)
+    account_button = ft.TextButton("My Account", on_click=open_credit_dashboard)
+    account_back_button = ft.TextButton("Back", icon=ft.Icons.ARROW_BACK, on_click=account_back, visible=False)
+    credit_bar = ft.Row([
+        ft.Column([credit_summary, credit_sync], spacing=3, expand=True),
+        account_button,
+        account_back_button,
+    ], spacing=4)
+    workspace = ft.Column([brand, credit_bar, timeline, account_content, chat_bar], expand=True, spacing=10)
+    app = ft.SafeArea(content=ft.Container(content=workspace,
+                                           padding=ft.Padding.symmetric(horizontal=16, vertical=8)),
+                      expand=True, visible=False)
+    # iOS: Android's sign-in screen, unchanged (license_login.py is shared). It keeps
+    # Android's colors and Material fields, so the labels and icons match Android.
+    sign_in_view = license_view(page, signed_in)
+    sign_in_view.adaptive = False
+    login = ft.Container(content=sign_in_view, theme=android_theme, bgcolor="#E8EEF6",
+                         expand=True, visible=False)
+    page.add(app, login)
+    scene = os.environ.get("SRIYA_UI_SCENE", "")  # iOS: CI screenshot scenes, see show_scene
+    if scene not in UI_SCENES:
+        page.run_task(restore_sign_in)
     if page.platform == ft.PagePlatform.ANDROID:
         page.views[0].can_pop = False
         page.views[0].on_confirm_pop = system_back
         page.update()
-    page.run_task(load_connection)
 
     # iOS: screenshot automation for the CI build only. The workflow launches the
     # app with SRIYA_UI_SCENE set; the scene taps through the same handlers a user would.
     async def show_scene(scene):
+        nonlocal identity
         # The CI build reads this log from the app's container, so a failed analysis
         # shows up in the build output with its traceback.
         log_path = Path.home() / "Library" / "Caches" / "sriya-scene.log"
@@ -843,9 +1468,24 @@ def main(page: ft.Page):
         except OSError:
             pass
         await asyncio.sleep(1)
-        select_mode(SimpleNamespace(control=SimpleNamespace(data="Other" if scene == "other" else "Sell 2 Ship")))
-        if scene in {"other", "results"}:
-            await load_sample(None)
+        if scene == "login":
+            login.visible = True
+            page.update()
+            if handler is not None:
+                handler.flush()
+            return
+        use_ci_credits()
+        identity = CI_TEST_ACCOUNT  # for this launch only; nothing is saved
+        show_workspace()
+        page.update()
+        await asyncio.sleep(1)
+        if scene == "account":
+            await open_credit_dashboard(None)
+            logging.getLogger().warning("ACCOUNT: %s", "shown" if account_content.visible else "not shown")
+        elif scene != "home":
+            select_mode(SimpleNamespace(control=SimpleNamespace(data="Other" if scene == "other" else "Sell 2 Ship")))
+            if scene in {"other", "results"}:
+                await load_sample(None)
         page.update()
         if scene == "results":
             # As a user would: pick E4 · Reduce Delivery Lead Time, then Run analysis.
@@ -860,6 +1500,21 @@ def main(page: ft.Page):
                 logging.getLogger().warning("XGBOOST: %s", xgboost.__version__)
             except Exception as error:
                 logging.getLogger().warning("XGBOOST: missing (%s)", error)
+
+            def check_tls():
+                # A secure connection to a neutral site (not SriyaAI's servers), to show
+                # that HTTPS sign-in can verify certificates on iOS.
+                import socket
+                import ssl
+                with socket.create_connection(("www.apple.com", 443), timeout=20) as connection:
+                    with ssl.create_default_context().wrap_socket(connection, server_hostname="www.apple.com"):
+                        pass
+
+            try:
+                await asyncio.to_thread(check_tls)
+                logging.getLogger().warning("TLS: ok")
+            except Exception as error:
+                logging.getLogger().warning("TLS: failed (%s)", error)
             if report is not None:
                 logging.getLogger().warning("RESULT: ok")
             else:
@@ -873,8 +1528,7 @@ def main(page: ft.Page):
         if handler is not None:
             handler.flush()
 
-    scene = os.environ.get("SRIYA_UI_SCENE", "")
-    if scene in {"form", "other", "results"}:
+    if scene in UI_SCENES:
         page.run_task(show_scene, scene)
 
 

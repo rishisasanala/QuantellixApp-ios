@@ -19,7 +19,7 @@ class AppTests(TestCase):
         main(page)
         home = page.add.call_args.args[0].content.content
         self.assertEqual(
-            [card.content.controls[-1].content for card in home.controls[1].controls[2].controls],
+            [card.content.controls[-1].content for card in home.controls[2].controls[2].controls],  # [brand, credit bar, timeline, ...]
             ["Sell 2 Ship", "Other"],
         )
         self.assertEqual(len(CATALOGUE), 38)

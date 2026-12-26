@@ -11,6 +11,11 @@ build_number = 2
 [tool.flet.app]
 path = "src"
 
+[tool.flet.ios]
+# iOS only: Python on iOS may not find a system certificate store, so the app
+# uses certifi for HTTPS (license sign-in and credits). See main_ios.py.
+dependencies = ["certifi"]
+
 [tool.flet.android]
 adaptive_icon_background = "#12284B"
 extract_packages = ["sklearn", "matplotlib"]

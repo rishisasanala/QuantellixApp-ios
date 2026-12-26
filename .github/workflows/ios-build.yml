@@ -105,7 +105,10 @@ jobs:
           xcrun simctl install "$DEVICE" "${{ steps.package.outputs.app }}"
           mkdir -p screenshots
           # scene:seconds to wait. The app opens each scene through its normal handlers.
-          for entry in home:25 form:35 other:45 results:30; do
+          # login is the real sign-in screen. The other scenes sign in as a CI test account
+          # with offline credit replies: no license is created and no credit is spent.
+          # account comes after results, so My Account lists the report saved on the phone.
+          for entry in login:25 home:25 form:35 other:45 results:30 account:30; do
             SCENE="${entry%%:*}"; WAIT="${entry##*:}"
             xcrun simctl terminate "$DEVICE" "$BUNDLE_ID" 2>/dev/null || true
             SIMCTL_CHILD_SRIYA_UI_SCENE="$SCENE" xcrun simctl launch "$DEVICE" "$BUNDLE_ID"
@@ -130,6 +133,9 @@ jobs:
                 # Android uses XGBoost 3.1.2; the Decision Tree only matches Android with it.
                 grep -q "XGBOOST: 3.1.2" screenshots/results-log.txt \
                   || echo "::error::The app did not use XGBoost 3.1.2, so the Decision Tree will differ from Android. See results-log.txt."
+                # License sign-in and credits use HTTPS; the app must be able to verify certificates.
+                grep -q "TLS: ok" screenshots/results-log.txt \
+                  || echo "::error::The app could not make a verified HTTPS connection, so sign-in would fail. See results-log.txt."
               else
                 echo "::warning::The app wrote no scene log."
               fi

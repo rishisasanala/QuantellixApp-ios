@@ -335,7 +335,7 @@ def agent_console(payload, solution_code=None):
             body = [
                 report_tile(f"{name} (Recommended)" if scenario.get("Recommended") else name,
                             subtitle=supporting(scalar(scenario.get("Title"))), controls=[
-                    *[supporting(scalar(scenario[key])) for key in ("Horizon", "Proposal Source") if scenario.get(key)],
+                    *([supporting(scalar(scenario["Horizon"]))] if scenario.get("Horizon") else []),
                     *([heading("Owner", 13), ft.Text(scalar(scenario["Owner"]), selectable=True)]
                       if scenario.get("Owner") else []),
                     *[ft.Text(f"• {scalar(step)}", selectable=True) for step in (scenario.get("Steps") or [])],
