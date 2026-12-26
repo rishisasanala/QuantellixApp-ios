@@ -173,7 +173,7 @@ class IOSAppTests(TestCase):
         _, workspace = build()
         filled = {c.content if isinstance(c.content, str) else c.content.value
                   for c in find(workspace, lambda c: isinstance(c, ft.CupertinoFilledButton))}
-        self.assertEqual(filled, {"Choose file", "Run analysis", "Remove", "Sign Out"})
+        self.assertEqual(filled, {"Choose file", "Run analysis", "Remove", "My Account", "Sign Out"})
 
     def test_no_key_screen_as_on_android(self):
         """Like Android, the key is read in the background; nothing on screen asks for it."""
@@ -448,6 +448,47 @@ class SignInAndCreditsTests(TestCase):
         self.assertIn("You need one available credit to run this analysis.", shown_text(workspace.controls[TIMELINE]))
         self.assertIn("Credits: 0 remaining", shown_text(workspace.controls[1]))
 
+    def test_saved_run_opens_with_androids_header_and_tabs(self):
+        """View Solution opens one saved run: a header, the result tabs, then the tab body."""
+        archive = {"solution_code": "E4", "report": {
+            "solution_name": "reduce_delivery_lead_time", "target_display": "Lead Time", "kpi_unit": "days",
+            "direction": "Decrease", "baseline_kpi": 10.6, "optimized_kpi": 8.5,
+            "metrics": {"mae": 1.2, "rmse": 1.6, "r2": 0.81}, "task_type": "regression",
+            "recommended_action": {"action": "Shift volume to Partner B"},
+        }}
+        (android_page, android), (page, ios) = self.both()
+        shown = {}
+        for each_page, workspace, module in ((android_page, android, __import__("main")), (page, ios, main_ios)):
+            sign_in(each_page)
+
+            def tap(choose, saved=archive):
+                fetch = patch.object(module, "fetch_saved_report",
+                                     **({"side_effect": saved} if isinstance(saved, Exception) else {"return_value": saved}))
+                with patch.object(module, "fetch_credits", return_value=balance(4)), \
+                        patch.object(module, "fetch_credit_ledger", return_value=json.loads(json.dumps(LEDGER))), fetch:
+                    control = next(c for c in walk(workspace) if getattr(c, "on_click", None) and choose(c))
+                    asyncio.run(control.on_click(SimpleNamespace(control=control)))
+                return shown_text(workspace.controls[3])
+
+            def text_is(word):
+                return lambda c: word in (getattr(c, "content", None), getattr(getattr(c, "content", None), "value", None))
+
+            tap(text_is("My Account"))
+            report = tap(text_is("View Solution"))
+            chips = [c.label.value for c in walk(workspace.controls[3]) if isinstance(c, ft.Chip)]
+            failed = tap(lambda c: getattr(c.on_click, "__name__", "") == "account_back") and \
+                tap(text_is("View Solution"), ValueError("This archived section is no longer available on Sell-2-Ship."))
+            back = tap(lambda c: getattr(c.on_click, "__name__", "") == "account_back")
+            shown[module.__name__] = (report, chips, failed, back)
+        self.assertEqual(shown["main_ios"][:3], shown["main"][:3])
+        report, chips, failed, back = shown["main_ios"]
+        self.assertEqual(report[:2], ["E4 · Reduce Delivery Lead Time", report[1]])
+        self.assertEqual(chips, list(main_ios.TABS))
+        self.assertNotIn("Agentic Action Console", report)
+        self.assertIn("This archived section is no longer available on Sell-2-Ship.", failed)
+        self.assertIn("Try Again", failed)
+        self.assertIn("Your Dashboards (History)", back)  # Back returns to My Account
+
     def test_account_screens_match_android(self):
         (android_page, android), (page, ios) = self.both()
         for each_page, workspace, module in ((android_page, android, __import__("main")), (page, ios, main_ios)):
@@ -456,7 +497,11 @@ class SignInAndCreditsTests(TestCase):
                 run_scheduled(each_page, "refresh_credits")
         self.assertEqual(shown_text(ios.controls[1]), shown_text(android.controls[1]))
         self.assertIn("Credits: 4 remaining", shown_text(ios.controls[1]))
-        self.assertIn("My Account", shown_text(ios.controls[1]))
+        # My Account sits in the header next to Sign Out, as on Android.
+        for workspace in (android, ios):
+            self.assertEqual([w for w in shown_text(workspace.controls[0]) if w in {"My Account", "Sign Out"}],
+                             ["My Account", "Sign Out"])
+        self.assertNotIn("My Account", shown_text(ios.controls[1]))
 
         def press(workspace, module, choose):
             """Tap a control on the account screens, with the credit service faked."""
@@ -468,7 +513,8 @@ class SignInAndCreditsTests(TestCase):
 
         def open_section(workspace, module, button_text=None):
             if button_text is None:
-                return press(workspace, module, lambda c: getattr(c, "content", None) == "My Account")
+                return press(workspace, module, lambda c: "My Account" in (
+                    getattr(c, "content", None), getattr(getattr(c, "content", None), "value", None)))
             on_account_screen = {id(c) for c in walk(workspace.controls[3])}
             return press(workspace, module, lambda c: id(c) in on_account_screen
                          and getattr(c, "content", None) == button_text)
@@ -479,7 +525,7 @@ class SignInAndCreditsTests(TestCase):
         expected = {
             None: ["My Account", "Go to Workspace", "Buy Credits", "Credit Ledger", "Login Email", EMAIL,
                    "License Key", "•••• ABCD", "Available Credits", "4", "Earliest Credit Expiry", "2026-12-31",
-                   "Your Dashboards (History)", "1 credits used", "View Solution", "Agentic Action Console"],
+                   "Your Dashboards (History)", "1 credits used", "View Solution"],
             "Credit Ledger": ["Credit Ledger", "4 Available Credits", "By Purchase / Expiry",
                               "Pack of 5 · 4 Remaining", "Purchased: 2026-12-01", "Expires: 2026-12-31",
                               "Used Credits"],
@@ -494,6 +540,8 @@ class SignInAndCreditsTests(TestCase):
                 self.assertEqual(ios_text, android_text)
                 for word in words:
                     self.assertIn(word, ios_text)
+                if section is None:  # one button per saved run now; its tabs hold the console
+                    self.assertNotIn("Agentic Action Console", ios_text)
                 if section == "Buy Credits":
                     stripe = labelled(ios, ft.CupertinoFilledButton, "Continue to Stripe")
                     self.assertTrue(stripe.disabled)  # until the terms are accepted, as on Android

@@ -131,8 +131,12 @@ def metric_grid(values, color=ACCENT):
                 ft.Container(width=18, height=3, border_radius=2, bgcolor=color),
                 footnote(title_case(label(key)), size=12),
                 # Same text as Android: its metric values are Title Case too ("0.73 Days").
-                text(title_case(scalar(value)), size=22, weight=ft.FontWeight.BOLD, selectable=True),
-            ], spacing=6), padding=14, col={"xs": 6, "md": 4})
+                # Like Android, long values get a smaller font and at most 3 lines in a
+                # tile of fixed height, so the tiles stay even.
+                text(title_case(scalar(value)), size=17 if len(scalar(value)) > 22 else 22,
+                     weight=ft.FontWeight.BOLD, max_lines=3, overflow=ft.TextOverflow.ELLIPSIS,
+                     tooltip=scalar(value)),
+            ], spacing=6), padding=14, height=128, col={"xs": 6, "md": 4})
             for key, value in values.items()
         ],
         spacing=10, run_spacing=10,
@@ -211,11 +215,11 @@ def chart_view(png, title):
         ft.Container(
             on_click=open_chart, border_radius=16, bgcolor="#FAFAFC",
             clip_behavior=ft.ClipBehavior.ANTI_ALIAS, border=ft.Border.all(1, SEPARATOR), padding=8,
-            content=ft.Image(src=image_bytes, height=230, fit=ft.BoxFit.CONTAIN, semantics_label=title),
+            content=ft.Image(src=image_bytes, height=260, fit=ft.BoxFit.CONTAIN, semantics_label=title),
         ),
         ft.TextButton("Open zoomable chart", icon=ft.Icons.OPEN_IN_FULL, on_click=open_chart,
                       style=BRAND_BUTTON),
-    ], spacing=4)
+    ], spacing=4, horizontal_alignment=ft.CrossAxisAlignment.STRETCH)
 
 
 def report_tile(title, controls, *, subtitle=None, size=14):
@@ -299,7 +303,8 @@ def agent_console(payload, solution_code=None):
             body = [
                 ft.Column([
                     ft.Text(caption, color=INK, size=14, weight=ft.FontWeight.BOLD),
-                    ft.Text(scalar((findings or {}).get(name)), color=SECONDARY, selectable=True),
+                    ft.Text(scalar((findings or {}).get(name)) if (findings or {}).get(name) else
+                            "No saved finding for this section.", color=SECONDARY, selectable=True),
                 ], spacing=5)
                 for name, caption in audit_labels
             ]
@@ -389,6 +394,8 @@ def result_view(tab, payload, *, solution_code=None):
         else:
             controls.append(supporting("This run did not produce a chart for this view."))
         if tab == "Decision Tree":
+            if payload.get("note"):
+                controls.append(supporting(payload["note"]))
             if payload.get("features"):
                 controls.append(heading("Feature Importance - Top 5 Drivers", 18))
                 controls.append(feature_rows(payload["features"], color))
