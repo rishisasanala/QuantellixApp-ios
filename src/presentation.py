@@ -16,7 +16,7 @@ ACCENT_SURFACE = ft.Colors.PRIMARY_CONTAINER
 ACCENT_INK = ft.Colors.ON_PRIMARY_CONTAINER
 BRAND_BUTTON = ft.ButtonStyle(
     bgcolor={ft.ControlState.DISABLED: ft.Colors.SURFACE_CONTAINER_HIGHEST,
-             ft.ControlState.DEFAULT: "#12254A"},
+             ft.ControlState.DEFAULT: "#2563EB"},
     color={ft.ControlState.DISABLED: MUTED, ft.ControlState.DEFAULT: "#FFFFFF"},
 )
 
@@ -291,7 +291,7 @@ def agent_console(payload, solution_code=None):
             body = [
                 report_tile(f"{name} (Recommended)" if scenario.get("Recommended") else name,
                             subtitle=supporting(scalar(scenario.get("Title"))), controls=[
-                    *[supporting(scalar(scenario[key])) for key in ("Horizon", "Proposal Source") if scenario.get(key)],
+                    *([supporting(scalar(scenario["Horizon"]))] if scenario.get("Horizon") else []),
                     *([heading("Owner", 13), ft.Text(scalar(scenario["Owner"]), selectable=True)]
                       if scenario.get("Owner") else []),
                     *[ft.Text(f"• {scalar(step)}", selectable=True) for step in (scenario.get("Steps") or [])],
