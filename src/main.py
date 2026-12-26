@@ -459,7 +459,6 @@ def main(page: ft.Page):
         select_tab(0)
 
     async def analyze(_):
-        nonlocal used_credits
         if file_path is None or progress.visible or choose.disabled:
             return
         if not file_path.is_file():
@@ -563,8 +562,6 @@ def main(page: ft.Page):
                 credit_sync.value = "Refresh to confirm the latest balance."
                 show_results(result, code)
                 return
-            if not charged.get("already"):
-                used_credits += 1
             show_credits(charged)
             status.value = "Analysis complete"
             chat_message("Your analysis has been completed. Review the results or ask for an explanation of any finding")
@@ -695,7 +692,6 @@ def main(page: ft.Page):
         ], spacing=12)),
     ]
     identity = None
-    used_credits = 0
     credit_summary = supporting("Checking credits…")
     credit_sync = supporting("")
     latest_balance = None
@@ -733,7 +729,7 @@ def main(page: ft.Page):
     def show_credits(balance):
         nonlocal latest_balance
         latest_balance = balance["available"]
-        credit_summary.value = f"Credits: {latest_balance:,} remaining   •   Used this session: {used_credits:,}"
+        credit_summary.value = f"Credits: {latest_balance:,} remaining"
         credit_sync.value = ""
         page.update()
 
@@ -798,7 +794,7 @@ def main(page: ft.Page):
         page.update()
 
     async def sign_out(event):
-        nonlocal identity, used_credits, latest_balance
+        nonlocal identity, latest_balance
         if progress.visible or choose.disabled:
             return
         choose.disabled = event.control.disabled = True
@@ -812,7 +808,7 @@ def main(page: ft.Page):
         finally:
             choose.disabled = event.control.disabled = False
             page.update()
-        identity, used_credits = None, 0
+        identity = None
         latest_balance = None
         close_account()
         credit_summary.value = "Checking credits…"
@@ -835,8 +831,10 @@ def main(page: ft.Page):
                 ft.Text("SriyaAI", color="#FFFFFF", size=19, weight=ft.FontWeight.BOLD),
                 ft.Text("Decision Intelligence", color="#CBDFFF", size=12),
             ], spacing=1, expand=True),
-            ft.Button("Sign Out", height=36, on_click=sign_out,
-                      style=ft.ButtonStyle(bgcolor="#B91C1C", color="#FFFFFF")),
+            ft.Button("Sign Out", height=32, on_click=sign_out,
+                      style=ft.ButtonStyle(bgcolor="#B91C1C", color="#FFFFFF",
+                                           padding=ft.Padding.symmetric(horizontal=10),
+                                           text_style=ft.TextStyle(size=12))),
         ], spacing=10),
     )
     composer = ft.TextField(hint_text="Ask anything about your data", expand=True,
@@ -1178,7 +1176,7 @@ def main(page: ft.Page):
                         summary_tile("Earliest Credit Expiry", expiry),
                     ], spacing=8, run_spacing=8),
                 ], spacing=14)),
-                panel(ft.Column([heading("Your Dashboards (History)", 17), use_text], spacing=8)),
+                ft.Column([heading("Your Dashboards (History)", 17), use_text], spacing=4),
                 history,
             )
         elif section == "ledger":
@@ -1212,11 +1210,11 @@ def main(page: ft.Page):
     credit_refresh = ft.IconButton(ft.Icons.REFRESH)
     account_button = ft.TextButton("My Account", on_click=open_credit_dashboard)
     account_back_button = ft.TextButton("Back", icon=ft.Icons.ARROW_BACK, on_click=account_back, visible=False)
-    credit_bar = panel(ft.Row([
+    credit_bar = ft.Row([
         ft.Column([credit_summary, credit_sync], spacing=3, expand=True),
         account_button,
         account_back_button,
-    ], spacing=4))
+    ], spacing=4)
     workspace = ft.Column([brand, credit_bar, timeline, account_content, chat_bar], expand=True, spacing=12)
     app = ft.SafeArea(content=ft.Container(content=workspace, padding=12), expand=True, visible=False)
     login = license_view(page, signed_in)
