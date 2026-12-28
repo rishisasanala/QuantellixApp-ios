@@ -56,8 +56,8 @@ def fetch_credit_ledger(identity):
     return _credits_request("", identity, include_ledger=True)
 
 
-def fetch_saved_report(identity, report_ref, section):
-    return _portal_request("/portal/api/credits/", identity, max_bytes=8 * 1024 * 1024, timeout=100,
+def fetch_saved_report(identity, report_ref, section, *, timeout=100):
+    return _portal_request("/portal/api/credits/", identity, max_bytes=8 * 1024 * 1024, timeout=timeout,
                            report_ref=report_ref, section=section)
 
 

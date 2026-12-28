@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from uuid import uuid4
@@ -22,6 +23,46 @@ from presentation import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def history_solution_title(code, name, direction=None, target=None):
+    name = " ".join(str(name or "Solution").replace("_", " ").split())
+    if str(code).upper() != "C1":
+        return name
+    lead = re.match(
+        r"^(reducing|reduce|decreasing|decrease|lowering|lower|improving|improve|increasing|increase|raising|raise)\s+(.+)$",
+        name, re.IGNORECASE,
+    )
+    verbs = {
+        "reducing": "Reducing", "reduce": "Reducing", "decreasing": "Reducing",
+        "decrease": "Reducing", "lowering": "Reducing", "lower": "Reducing",
+        "improving": "Improving", "improve": "Improving", "increasing": "Improving",
+        "increase": "Improving", "raising": "Improving", "raise": "Improving",
+    }
+    action = verbs.get(str(direction or "").strip().lower())
+    if not action and lead:
+        action = verbs[lead[1].lower()]
+    target = target or (lead[2] if lead else None)
+    if action and target:
+        target = " ".join(str(target).replace("_", " ").split())
+        return f"{action} {target}"
+    if name.casefold() in {"other use cases", "other", "solution", "custom dynamic use case"}:
+        return "Target unavailable"
+    return name
+
+
+def archived_solution_title(code, report, fallback=None):
+    direction = report.get("direction")
+    if not direction:
+        try:
+            baseline = float(report["baseline_kpi"])
+            target_value = float(report["optimized_kpi"])
+            if target_value != baseline:
+                direction = "increase" if target_value > baseline else "decrease"
+        except (KeyError, TypeError, ValueError):
+            pass
+    return history_solution_title(code, report.get("solution_name") or fallback, direction,
+                                  report.get("target_display") or report.get("target_col"))
 
 
 def main(page: ft.Page):
@@ -824,9 +865,9 @@ def main(page: ft.Page):
     async def header_account(event):
         await open_credit_dashboard(event)
 
-    account_button = ft.Button("My Account", height=32, on_click=header_account, style=ft.ButtonStyle(
-        bgcolor="#2563EB", color="#FFFFFF", padding=ft.Padding.symmetric(horizontal=9),
-        text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_600),
+    account_button = ft.TextButton("My Account", height=36, on_click=header_account, style=ft.ButtonStyle(
+        color="#BFDBFE", padding=ft.Padding.symmetric(horizontal=7),
+        text_style=ft.TextStyle(size=12, weight=ft.FontWeight.BOLD),
     ))
     brand = ft.Container(
         bgcolor="#0F172A",
@@ -860,7 +901,7 @@ def main(page: ft.Page):
                          spacing=12, expand=True, scroll=ft.ScrollMode.AUTO)
     account_section = None
     account_snapshot = None
-    account_content = ft.Column(visible=False, expand=True, scroll=ft.ScrollMode.AUTO, spacing=12)
+    account_content = ft.Column(visible=False, expand=True, scroll=ft.ScrollMode.ALWAYS, spacing=12)
 
     def close_account(_=None):
         nonlocal account_section, account_snapshot
@@ -981,7 +1022,8 @@ def main(page: ft.Page):
                         tabs["Agentic Summary"] = format_saved_console(console["agentic"], console["anomalies"], code)
                     for tab in TABS:
                         tabs.setdefault(tab, None)
-                    name = saved.get("solution_name") or name
+                    name = archived_solution_title(code, saved, name)
+                    score["solution"] = name
                 show_run_tabs(code, name, date, tabs, "Agentic Summary" if kind == "console" else "Score")
             except (KeyError, ValueError, TypeError) as error:
                 if identity is current and account_section == "saved" and account_content.controls[-1] is request_view:
@@ -1015,7 +1057,11 @@ def main(page: ft.Page):
                         return
                     tabs = saved["results"]
                     code = saved["code"]
-                    show_run_tabs(code, saved["name"], date, tabs, initial_tab if initial_tab in tabs else next(iter(tabs)))
+                    score = tabs.get("Score") or {}
+                    name = history_solution_title(code, saved["name"], score.get("goal"), score.get("target"))
+                    if code == "C1" and score:
+                        score["solution"] = name
+                    show_run_tabs(code, name, date, tabs, initial_tab if initial_tab in tabs else next(iter(tabs)))
                 except (OSError, ValueError, KeyError, TypeError, StopIteration):
                     if identity is current and account_section == "saved":
                         show_account_view("Saved App Report", supporting("This saved report could not be opened."))
@@ -1037,7 +1083,9 @@ def main(page: ft.Page):
                 for path in folder.glob("*.json"):
                     try:
                         saved = json.loads(path.read_text(encoding="utf-8"))
-                        entries.append((path, saved["name"], saved["code"], path.stat().st_mtime))
+                        score = (saved.get("results") or {}).get("Score") or {}
+                        name = history_solution_title(saved["code"], saved["name"], score.get("goal"), score.get("target"))
+                        entries.append((path, name, saved["code"], path.stat().st_mtime))
                     except (OSError, ValueError, TypeError, KeyError):
                         continue
                 return sorted(entries, key=lambda entry: entry[3], reverse=True)
@@ -1052,7 +1100,61 @@ def main(page: ft.Page):
                 logger.exception("Could not load reports saved on this device")
             page.update()
 
+        selected_dates = {"From": None, "To": None}
+        history_rows = []
+
+        def apply_date_filter():
+            start, end = selected_dates["From"], selected_dates["To"]
+            history.controls = [
+                card for date, card in history_rows
+                if (start is None or date is not None and date >= start)
+                and (end is None or date is not None and date <= end)
+            ]
+            if (start is not None or end is not None) and not history.controls:
+                history.controls = [supporting("No runs in this date range.")]
+
+        def update_date_filter():
+            for label, button in date_buttons.items():
+                day = selected_dates[label]
+                button.content = f"{label} · {day:%d %b %Y}" if day else label
+            clear_date.disabled = not any(selected_dates.values())
+            apply_date_filter()
+            page.update()
+
+        def pick_history_date(event):
+            label = event.control.data
+            selected = selected_dates[label]
+
+            def select_date(picker_event):
+                value = picker_event.control.value
+                if value is not None:
+                    selected_dates[label] = value.date()
+                    update_date_filter()
+
+            start, end = selected_dates["From"], selected_dates["To"]
+            page.show_dialog(ft.DatePicker(
+                value=datetime.combine(selected, datetime.min.time()) if selected else None,
+                first_date=datetime.combine(start, datetime.min.time()) if label == "To" and start else None,
+                last_date=datetime.combine(end, datetime.min.time()) if label == "From" and end else datetime.now(),
+                help_text=f"Select {label.lower()} date",
+                on_change=select_date,
+            ))
+
+        def reset_history_date(_):
+            selected_dates.update(From=None, To=None)
+            update_date_filter()
+
+        date_buttons = {
+            label: ft.OutlinedButton(label, data=label, icon=ft.Icons.CALENDAR_TODAY, on_click=pick_history_date)
+            for label in selected_dates
+        }
+        clear_date = ft.TextButton("Clear Filter", on_click=reset_history_date, disabled=True)
+        date_filter = ft.Row([*date_buttons.values(), clear_date], wrap=True)
+        archived_titles = {}
+        title_controls = {}
+
         def show_usage(ledger):
+            title_controls.clear()
             entries = ledger.get("used")
             history_available = isinstance(entries, list)
             if not history_available:
@@ -1072,18 +1174,29 @@ def main(page: ft.Page):
                 local = unmatched.pop(run_id, None) if isinstance(run_id, str) else None
                 if local:
                     fields, make_card = local
-                    cards.append(make_card(*fields, charged=True))
+                    cards.append((datetime.fromtimestamp(fields[3]).date(), make_card(*fields, charged=True)))
                     continue
-                name = str(entry.get("solution_name") or "Solution").replace("_", " ")
+                name = history_solution_title(entry.get("solution_code"), entry.get("solution_name"),
+                                              entry.get("direction"), entry.get("target_display"))
+                report_ref = entry.get("report_ref")
+                if isinstance(report_ref, str) and report_ref in archived_titles:
+                    name = archived_titles[report_ref]
                 code = str(entry.get("solution_code") or "")
                 timestamp = entry.get("consumed_at")
                 try:
-                    date = datetime.fromisoformat(timestamp).astimezone().strftime("%d %b %Y · %I:%M %p")
+                    run_time = datetime.fromisoformat(timestamp).astimezone()
+                    date = run_time.strftime("%d %b %Y · %I:%M %p")
                 except (ValueError, TypeError):
+                    run_time = None
                     date = "Date unavailable"
+                title_control = heading(f"{code} · {name}" if code else name, 15)
+                if code.upper() == "C1" and name == "Target unavailable":
+                    title_control.value = "C1"
+                if isinstance(report_ref, str) and code.upper() == "C1":
+                    title_controls[report_ref] = title_control
                 row = ft.Row([
                     ft.Column([
-                        heading(f"{code} · {name}" if code else name, 15),
+                        title_control,
                         supporting(date),
                     ], expand=True, spacing=3),
                     solution_credit_badge(),
@@ -1092,18 +1205,71 @@ def main(page: ft.Page):
                 controls = [row]
                 if isinstance(report_ref, str) and report_ref:
                     controls.append(saved_actions(report_ref, name, date))
-                cards.append(panel(ft.Column(controls, spacing=8)))
-            local_only = [make_card(*fields) for fields, make_card in unmatched.values()]
-            history.controls = local_only + cards
+                cards.append((run_time.date() if run_time else None, panel(ft.Column(controls, spacing=8))))
+            local_only = [(datetime.fromtimestamp(fields[3]).date(), make_card(*fields))
+                          for fields, make_card in unmatched.values()]
+            history_rows[:] = local_only + cards
+            apply_date_filter()
+
+        async def load_legacy_titles(ledger):
+            entries = ledger.get("used")
+            if not isinstance(entries, list):
+                return
+            refs = list(dict.fromkeys(
+                entry["report_ref"] for entry in entries
+                if isinstance(entry, dict) and str(entry.get("solution_code", "")).upper() == "C1"
+                and isinstance(entry.get("report_ref"), str)
+                and not (entry.get("direction") and entry.get("target_display"))
+                and entry.get("run_id") not in device_entries
+            ))
+
+            async def resolve(ref):
+                try:
+                    result = await asyncio.to_thread(fetch_saved_report, current, ref, "report", timeout=18)
+                    saved = result.get("report")
+                    if isinstance(saved, dict):
+                        title = archived_solution_title("C1", saved)
+                        if title != "Target unavailable":
+                            archived_titles[ref] = title
+                            if ref in title_controls:
+                                title_controls[ref].value = f"C1 · {title}"
+                except ValueError:
+                    pass
+
+            # Resolve a small batch at a time so older entries cannot block the newest visible titles.
+            for start in range(0, len(refs), 3):
+                if identity is not current or account_section not in {section, "saved"}:
+                    return
+                await asyncio.gather(*(resolve(ref) for ref in refs[start:start + 3]))
+                if identity is current and account_section in {section, "saved"}:
+                    page.update()
         purchases = ft.Column([supporting("Loading purchase packs…")], spacing=8)
         feedback = supporting("")
         packs = list_packs()
-        pack = ft.RadioGroup(value="1", content=ft.Column([
-            panel(ft.Radio(
-                value=item["sku"],
-                label=f"{item['label']} · ${item['paid_usd']:,.2f} USD",
-            )) for item in packs
-        ], spacing=8))
+        pack_grid = ft.ResponsiveRow([
+            panel(ft.Column([
+                ft.Radio(value=item["sku"], label=item["label"],
+                         label_style=ft.TextStyle(weight=ft.FontWeight.BOLD), active_color=PRIMARY),
+                ft.Text(f"${item['paid_usd']:,.2f}", color=PRIMARY, size=20, weight=ft.FontWeight.BOLD),
+                supporting(f"${item['unit_effective_usd']:,.2f} per credit"),
+                ft.Text(f"Save {item['discount_pct']:g}%" if item["discount_pct"] else "One solution run",
+                        color=TEAL if item["discount_pct"] else INK, size=12, weight=ft.FontWeight.W_600),
+            ], spacing=4), col={"xs": 6, "md": 3}) for item in packs
+        ], spacing=10, run_spacing=10)
+        selection_summary = ft.Text(color=ACCENT_INK, weight=ft.FontWeight.BOLD)
+
+        def show_pack_selection(_=None):
+            for item, card in zip(packs, pack_grid.controls):
+                selected = item["sku"] == pack.value
+                card.bgcolor = ACCENT_SURFACE if selected else SURFACE
+                card.border = ft.Border.all(2 if selected else 1, PRIMARY if selected else LINE)
+                if selected:
+                    selection_summary.value = f"{item['label']} · ${item['paid_usd']:,.2f} USD"
+            if _ is not None:
+                page.update()
+
+        pack = ft.RadioGroup(value="3", content=pack_grid, on_change=show_pack_selection)
+        show_pack_selection()
         consent = ft.Checkbox(label="I agree to the Credit Terms", value=False)
         loading = ft.ProgressBar(visible=False)
 
@@ -1144,6 +1310,8 @@ def main(page: ft.Page):
                     if identity is not current:
                         return
                     show_usage(ledger)
+                    if section in {"account", "ledger"}:
+                        page.run_task(load_legacy_titles, ledger)
                     lots = ledger.get("lots")
                     if not isinstance(lots, list):
                         raise ValueError("Purchase details are currently unavailable.")
@@ -1214,7 +1382,7 @@ def main(page: ft.Page):
                         summary_tile("Earliest Credit Expiry", expiry),
                     ], spacing=8, run_spacing=8),
                 ], spacing=14)),
-                ft.Column([heading("Your Dashboards (History)", 17), use_text], spacing=4),
+                ft.Column([heading("Your Dashboards (History)", 17), use_text, date_filter], spacing=8),
                 history,
             )
         elif section == "ledger":
@@ -1223,7 +1391,7 @@ def main(page: ft.Page):
                 panel(ft.Column([balance_text, supporting("Earliest Credit Expiry"), expiry], spacing=8)),
                 heading("By Purchase / Expiry", 17),
                 purchases,
-                panel(ft.Column([heading("Used Credits", 17), use_text], spacing=6)),
+                ft.Column([heading("Used Credits", 17), use_text, date_filter], spacing=8),
                 history,
             )
         else:
@@ -1233,8 +1401,11 @@ def main(page: ft.Page):
                     balance_text, supporting("Earliest Credit Expiry"), expiry,
                     supporting(f"One credit per solution. Packs expire after {CREDIT_VALIDITY_DAYS} days."),
                 ], spacing=8)),
+                heading("Choose a Credit Pack", 17),
                 pack,
+                ft.Container(content=selection_summary, bgcolor=ACCENT_SURFACE, border_radius=12, padding=12),
                 panel(ft.Column([
+                    heading("Credit Terms & Conditions", 17),
                     ft.TextButton("Read Credit Terms", url=f"{_portal_origin()}/portal/terms/"),
                     consent, buy, loading, feedback,
                 ], spacing=8)),

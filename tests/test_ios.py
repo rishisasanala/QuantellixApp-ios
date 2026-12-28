@@ -13,6 +13,7 @@ import dataclasses
 import json
 import os
 import re
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -173,7 +174,9 @@ class IOSAppTests(TestCase):
         _, workspace = build()
         filled = {c.content if isinstance(c.content, str) else c.content.value
                   for c in find(workspace, lambda c: isinstance(c, ft.CupertinoFilledButton))}
-        self.assertEqual(filled, {"Choose file", "Run analysis", "Remove", "My Account", "Sign Out"})
+        self.assertEqual(filled, {"Choose file", "Run analysis", "Remove", "Sign Out"})
+        # Like Android's final version, My Account in the header is a text link.
+        self.assertTrue(any(isinstance(c, ft.TextButton) and c.content == "My Account" for c in walk(workspace)))
 
     def test_no_key_screen_as_on_android(self):
         """Like Android, the key is read in the background; nothing on screen asks for it."""
@@ -489,6 +492,56 @@ class SignInAndCreditsTests(TestCase):
         self.assertIn("Try Again", failed)
         self.assertIn("Your Dashboards (History)", back)  # Back returns to My Account
 
+    def test_history_date_filter_and_titles_match_android(self):
+        """From / To filter the history, as on Android; Clear Filter shows every run again."""
+        (android_page, android), (page, ios) = self.both()
+        shown = {}
+        for each_page, workspace, module in ((android_page, android, __import__("main")), (page, ios, main_ios)):
+            sign_in(each_page)
+
+            def tap(choose):
+                with patch.object(module, "fetch_credits", return_value=balance(4)), \
+                        patch.object(module, "fetch_credit_ledger", return_value=json.loads(json.dumps(LEDGER))), \
+                        patch.object(module, "fetch_saved_report", side_effect=ValueError("offline")):
+                    control = next(c for c in walk(workspace) if getattr(c, "on_click", None) and choose(c))
+                    result = control.on_click(SimpleNamespace(control=control))
+                    if asyncio.iscoroutine(result):
+                        asyncio.run(result)
+                return shown_text(workspace.controls[3])
+
+            def text_is(word):
+                return lambda c: word in (getattr(c, "content", None), getattr(getattr(c, "content", None), "value", None))
+
+            tap(text_is("My Account"))
+            tap(text_is("From"))
+            picker = each_page.show_dialog.call_args.args[0]
+            self.assertIsInstance(picker, ft.DatePicker)
+            picker.value = datetime(2026, 12, 3)  # the only run is on 2 Dec
+            picker.on_change(SimpleNamespace(control=picker))
+            after = shown_text(workspace.controls[3])
+            cleared = tap(text_is("Clear Filter"))
+            shown[module.__name__] = (after, cleared)
+        self.assertEqual(shown["main_ios"], shown["main"])
+        after, cleared = shown["main_ios"]
+        self.assertIn("From · 03 Dec 2026", after)
+        self.assertIn("No runs in this date range.", after)
+        self.assertNotIn("View Solution", after)
+        self.assertIn("View Solution", cleared)
+        self.assertIn("From", cleared)
+
+    def test_run_titles_match_android(self):
+        android = __import__("main")
+        for args in (("C1", "Other use cases", "Decrease", "lead_time_days"),
+                     ("C1", "improve on time rate"), ("C1", "Other use cases"),
+                     ("E4", "reduce_delivery_lead_time", "Decrease", "x")):
+            with self.subTest(args=args):
+                self.assertEqual(main_ios.history_solution_title(*args), android.history_solution_title(*args))
+        self.assertEqual(main_ios.history_solution_title("C1", "Other use cases", "Decrease", "lead_time_days"),
+                         "Reducing lead time days")
+        self.assertEqual(main_ios.history_solution_title("C1", "Other use cases"), "Target unavailable")
+        report = {"solution_name": "Other use cases", "baseline_kpi": 10, "optimized_kpi": 8, "target_display": "Lead Time"}
+        self.assertEqual(main_ios.archived_solution_title("C1", report), "Reducing Lead Time")
+
     def test_account_screens_match_android(self):
         (android_page, android), (page, ios) = self.both()
         for each_page, workspace, module in ((android_page, android, __import__("main")), (page, ios, main_ios)):
@@ -525,13 +578,17 @@ class SignInAndCreditsTests(TestCase):
         expected = {
             None: ["My Account", "Go to Workspace", "Buy Credits", "Credit Ledger", "Login Email", EMAIL,
                    "License Key", "•••• ABCD", "Available Credits", "4", "Earliest Credit Expiry", "2026-12-31",
-                   "Your Dashboards (History)", "1 credits used", "View Solution"],
+                   "Your Dashboards (History)", "1 credits used", "From", "To", "Clear Filter",
+                   "View Solution"],
             "Credit Ledger": ["Credit Ledger", "4 Available Credits", "By Purchase / Expiry",
                               "Pack of 5 · 4 Remaining", "Purchased: 2026-12-01", "Expires: 2026-12-31",
                               "Used Credits"],
             "Buy Credits": ["Buy Credits", "One credit per solution. Packs expire after 30 days.",
-                            "Read Credit Terms", "I agree to the Credit Terms", "Continue to Stripe",
-                            "1 credit · $1,000.00 USD", "10 credits · $8,500.00 USD"],
+                            "Choose A Credit Pack", "1 credit", "$1,000.00", "One solution run",
+                            "10 credits", "$850.00 per credit", "Save 15%",
+                            "3 credits · $2,850.00 USD",  # the 3-pack is selected first, as on Android
+                            "Credit Terms & Conditions", "Read Credit Terms", "I agree to the Credit Terms",
+                            "Continue to Stripe"],
         }
         for section, words in expected.items():
             with self.subTest(section=section or "My Account"):
@@ -559,7 +616,8 @@ class SignInAndCreditsTests(TestCase):
         self.assertFalse(ios.controls[3].visible)
 
     def test_ci_scenes_never_reach_the_live_services(self):
-        originals = (main_ios.fetch_credits, main_ios.fetch_credit_ledger, main_ios.consume_credit)
+        originals = (main_ios.fetch_credits, main_ios.fetch_credit_ledger, main_ios.consume_credit,
+                     main_ios.fetch_saved_report)
         try:
             main_ios.use_ci_credits()
             self.assertEqual(main_ios.fetch_credits(None)["available"], 5)
@@ -567,8 +625,11 @@ class SignInAndCreditsTests(TestCase):
             ledger = main_ios.fetch_credit_ledger(None)
             self.assertEqual(ledger["used_total"], 1)
             self.assertEqual(ledger["lots"][0]["remaining"], 4)
+            with self.assertRaises(ValueError):  # archived reports and title lookups stay offline
+                main_ios.fetch_saved_report(None, "ref", "report", timeout=18)
         finally:
-            main_ios.fetch_credits, main_ios.fetch_credit_ledger, main_ios.consume_credit = originals
+            (main_ios.fetch_credits, main_ios.fetch_credit_ledger, main_ios.consume_credit,
+             main_ios.fetch_saved_report) = originals
         # A scene launch skips the saved sign-in and never shows a real account.
         with patch.dict("os.environ", {"SRIYA_UI_SCENE": "login"}):
             page, _ = build()
