@@ -13,7 +13,7 @@ import dataclasses
 import json
 import os
 import re
-from datetime import datetime
+from datetime import date, datetime, time, timezone
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -40,8 +40,8 @@ TEMP_FOLDERS = []
 
 def setUpModule():
     # Any request to the license or credit service fails the test.
-    for module in (credits, license_login):
-        guard = patch.object(module, "build_opener", side_effect=AssertionError("network call in a test"))
+    for module in (credits, license_login):  # both open connections through verified_https
+        guard = patch.object(module, "verified_opener", side_effect=AssertionError("network call in a test"))
         guard.start()
         NO_NETWORK.append(guard)
 
@@ -516,7 +516,9 @@ class SignInAndCreditsTests(TestCase):
             tap(text_is("From"))
             picker = each_page.show_dialog.call_args.args[0]
             self.assertIsInstance(picker, ft.DatePicker)
-            picker.value = datetime(2026, 12, 3)  # the only run is on 2 Dec
+            # The picker reports the tapped day as local midnight in UTC (in India: 18:30 the
+            # day before). The filter must still use 3 Dec. The only run is on 2 Dec.
+            picker.value = datetime.combine(date(2026, 12, 3), time.min).astimezone(timezone.utc)
             picker.on_change(SimpleNamespace(control=picker))
             after = shown_text(workspace.controls[3])
             cleared = tap(text_is("Clear Filter"))
@@ -528,6 +530,32 @@ class SignInAndCreditsTests(TestCase):
         self.assertNotIn("View Solution", after)
         self.assertIn("View Solution", cleared)
         self.assertIn("From", cleared)
+
+    def test_picked_day_matches_android(self):
+        android = __import__("main")
+        for day in (date(2026, 12, 3), date(2026, 1, 1), date(2026, 12, 31)):
+            sent = datetime.combine(day, time.min).astimezone(timezone.utc)
+            self.assertEqual(main_ios.picked_day(sent), day)
+            self.assertEqual(main_ios.picked_day(sent), android.picked_day(sent))
+
+    def test_metric_tiles_never_overflow(self):
+        """Every metric value fits its tile: at most 3 lines, smaller fonts for long values."""
+        grid = presentation_ios.metric_grid({"solution": "Reducing Scheduled Shipping Days",
+                                             "target": "Scheduled_shipping_days", "rows": 240})
+        for tile in grid.controls:
+            self.assertEqual(tile.height, presentation_ios.METRIC_TILE_HEIGHT)
+            caption, value = tile.content.controls[1:]
+            self.assertEqual((caption.max_lines, value.max_lines), (2, 3))
+        sizes = [tile.content.controls[2].size for tile in grid.controls]
+        self.assertEqual(sizes, [15, 15 if len("Scheduled_shipping_days") > 22 else 17, 22])
+
+    def test_feature_importance_has_no_bars(self):
+        view = presentation_ios.result_view("Decision Tree", {
+            "png": "", "features": [("Base List Price", 48.3), ("Base Sku Name", 7.4)]})
+        self.assertFalse(any(isinstance(c, ft.ProgressBar) for c in walk(view)))
+        words = shown_text(view)
+        for word in ("Feature Importance - Top 5 Drivers", "Base List Price", "48.3%", "Base Sku Name", "7.4%"):
+            self.assertIn(word, words)
 
     def test_run_titles_match_android(self):
         android = __import__("main")

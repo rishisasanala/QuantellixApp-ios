@@ -1,6 +1,8 @@
+from datetime import date, datetime, time, timezone
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import time as clock
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 
@@ -8,12 +10,20 @@ import flet as ft
 import pandas as pd
 
 from analysis import MAX_BYTES, TABS, read_dataset, run_other, run_sell
-from main import CATALOGUE, main
+from main import CATALOGUE, main, picked_day
 from sample_data import delivery_sample
 from presentation import result_view
 
 
 class AppTests(TestCase):
+    def test_picked_day_keeps_the_local_calendar_day(self):
+        self.addCleanup(clock.tzset)
+        for zone in ("Asia/Kolkata", "America/New_York", "UTC"):
+            with self.subTest(zone=zone), patch.dict(os.environ, TZ=zone):
+                clock.tzset()
+                sent = datetime.combine(date(2026, 12, 28), time.min).astimezone(timezone.utc)
+                self.assertEqual(picked_day(sent), date(2026, 12, 28))
+
     def test_home_choices_and_catalogue(self):
         page = Mock(spec=ft.Page)
         main(page)

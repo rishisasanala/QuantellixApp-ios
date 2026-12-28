@@ -124,19 +124,31 @@ def _tile_shape(tile):
 
 
 # ------------------------------------------------- same structure as Android
+def metric_size(value):
+    """Font size for a metric value, so it fits its tile in at most 3 lines."""
+    length = len(scalar(value))
+    return 22 if length <= 12 else 17 if length <= 22 else 15
+
+
+# The tile is sized for its worst case, measured on iOS: a 2-line label and a
+# 3-line value at 17 pt (a 3-line value at 17 pt overflowed the old 128 pt tile).
+METRIC_TILE_HEIGHT = 156
+
+
 def metric_grid(values, color=ACCENT):
     return ft.ResponsiveRow(
         [
             card(ft.Column([
                 ft.Container(width=18, height=3, border_radius=2, bgcolor=color),
-                footnote(title_case(label(key)), size=12),
+                text(title_case(label(key)), size=12, color=SECONDARY, max_lines=2,
+                     overflow=ft.TextOverflow.ELLIPSIS),
                 # Same text as Android: its metric values are Title Case too ("0.73 Days").
                 # Like Android, long values get a smaller font and at most 3 lines in a
                 # tile of fixed height, so the tiles stay even.
-                text(title_case(scalar(value)), size=17 if len(scalar(value)) > 22 else 22,
+                text(title_case(scalar(value)), size=metric_size(value),
                      weight=ft.FontWeight.BOLD, max_lines=3, overflow=ft.TextOverflow.ELLIPSIS,
                      tooltip=scalar(value)),
-            ], spacing=6), padding=14, height=128, col={"xs": 6, "md": 4})
+            ], spacing=6), padding=14, height=METRIC_TILE_HEIGHT, col={"xs": 6, "md": 4})
             for key, value in values.items()
         ],
         spacing=10, run_spacing=10,
@@ -237,15 +249,13 @@ def report_tile(title, controls, *, subtitle=None, size=14):
 
 
 def feature_rows(features, color):
-    rows = []
-    for name, weight in features:
-        share = weight / 100 if isinstance(weight, (int, float)) else 0
-        rows.append(ft.Column([
-            ft.Row([text(name, size=14, expand=True), text(f"{weight:g}%", size=14, color=SECONDARY)]),
-            ft.ProgressBar(value=min(max(share, 0), 1), color=color, bgcolor=FILL,
-                           bar_height=6, border_radius=3),
-        ], spacing=6))
-    return card(ft.Column(rows, spacing=14))
+    # As on Android: each driver's name and its share, with no bars (a bar for a
+    # 7% driver looks almost empty and reads as a weak result).
+    rows = [
+        ft.Row([text(name, size=14, expand=True), text(f"{weight:g}%", size=14, weight=ft.FontWeight.W_600)])
+        for name, weight in features
+    ]
+    return card(ft.Column(rows, spacing=12))
 
 
 def scenario_trade_offs(trade_offs, *, recommended=False):

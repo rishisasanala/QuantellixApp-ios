@@ -3,7 +3,8 @@
 import json
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import Request, build_opener
+from urllib.request import Request
+from verified_https import verified_opener
 
 from license_login import _NoRedirect, _portal_origin
 
@@ -17,7 +18,7 @@ def _portal_request(path, identity, *, max_bytes=262144, timeout=90, **payload):
         method="POST",
     )
     try:
-        with build_opener(_NoRedirect).open(request, timeout=timeout) as response:
+        with verified_opener(_NoRedirect).open(request, timeout=timeout) as response:
             raw = response.read(max_bytes + 1)
             if len(raw) > max_bytes:
                 raise ValueError("Response too large")

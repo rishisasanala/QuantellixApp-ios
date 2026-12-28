@@ -47,9 +47,9 @@ from presentation_ios import (
 
 logger = logging.getLogger(__name__)
 
-# iOS: Python on iOS may not find a system certificate store, so HTTPS (license
-# sign-in, credits) verifies servers with certifi's bundle (pyproject.toml,
-# [tool.flet.ios]). OpenSSL reads SSL_CERT_FILE whenever a connection is made.
+# iOS: Python on iOS has no system certificate store, so ssl.create_default_context()
+# (used by verified_https.py for sign-in, credits and narration) would trust nothing.
+# Point OpenSSL at certifi's bundle; it reads SSL_CERT_FILE when a context is made.
 try:
     import certifi
     os.environ.setdefault("SSL_CERT_FILE", certifi.where())
@@ -130,6 +130,11 @@ def archived_solution_title(code, report, fallback=None):
             pass
     return history_solution_title(code, report.get("solution_name") or fallback, direction,
                                   report.get("target_display") or report.get("target_col"))
+
+
+def picked_day(value):
+    """Return the calendar day tapped in a Flet DatePicker, which reports local midnight in UTC."""
+    return value.astimezone().date()
 
 
 def main(page: ft.Page):
@@ -663,6 +668,10 @@ def main(page: ft.Page):
             return
         try:
             agent = direct_agent(provider_key) if provider_key else None
+        except OSError:
+            logger.warning("Online narration could not initialize", exc_info=True)
+            agent = None
+            chat_message("Online narration is unavailable. Analysis will continue on this device.")
         except ValueError as error:
             status.value = str(error)
             page.update()
@@ -1368,12 +1377,14 @@ def main(page: ft.Page):
             def select_date(picker_event):
                 value = picker_event.control.value
                 if value is not None:
-                    selected_dates[label] = value.date()
+                    selected_dates[label] = picked_day(value)
                     update_date_filter()
 
             start, end = selected_dates["From"], selected_dates["To"]
+            # Open on a day inside the allowed range when only the end date is set.
+            initial = selected or (end if label == "From" else None)
             page.show_dialog(ft.DatePicker(
-                value=datetime.combine(selected, datetime.min.time()) if selected else None,
+                value=datetime.combine(initial, datetime.min.time()) if initial else None,
                 first_date=datetime.combine(start, datetime.min.time()) if label == "To" and start else None,
                 last_date=datetime.combine(end, datetime.min.time()) if label == "From" and end else datetime.now(),
                 help_text=f"Select {label.lower()} date",
@@ -1617,7 +1628,10 @@ def main(page: ft.Page):
                         ios_button("Credit Ledger", on_click=open_ledger, light=True),
                     ], wrap=True, spacing=8, run_spacing=8),
                     ft.ResponsiveRow([
-                        summary_tile("Login Email", ft.Text(current[0], color=INK, weight=ft.FontWeight.BOLD)),
+                        # iOS: at most 3 lines, so a very long address cannot overflow the tile.
+                        summary_tile("Login Email", ft.Text(current[0], color=INK, weight=ft.FontWeight.BOLD,
+                                                            max_lines=3, overflow=ft.TextOverflow.ELLIPSIS,
+                                                            tooltip=current[0])),
                         summary_tile("License Key", heading(f"•••• {current[1][-4:]}", 16)),
                         summary_tile("Available Credits", balance_text),
                         summary_tile("Earliest Credit Expiry", expiry),

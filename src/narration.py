@@ -3,7 +3,8 @@ from contextvars import ContextVar
 import json
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request
+from verified_https import verified_opener
 
 active_agent = ContextVar("active_agent", default=None)
 MAX_REQUEST_BYTES = 64 * 1024
@@ -32,7 +33,7 @@ class HostedAgent:
             raise ValueError("Enter the narration server access token.")
         self.endpoint = f"{origin.rstrip('/')}/agentic"
         self.token = token
-        self.opener = build_opener(ProxyHandler({}), RejectRedirect()) if loopback else build_opener(RejectRedirect())
+        self.opener = verified_opener(ProxyHandler({}), RejectRedirect()) if loopback else verified_opener(RejectRedirect())
         self.calls = 0
         self.unavailable = False
 
@@ -97,7 +98,7 @@ class DirectGeminiAgent:
             character.isalnum() or character in "-_" for character in self.api_key
         ):
             raise ValueError("Enter a valid Gemini or OpenAI API key.")
-        self.opener = build_opener(RejectRedirect())
+        self.opener = verified_opener(RejectRedirect())
         self.calls = 0
 
     def _generate(self, prompt, instruction, schema):

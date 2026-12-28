@@ -9,7 +9,8 @@ import re
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
-from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, Request
+from verified_https import verified_opener
 
 import flet as ft
 
@@ -51,7 +52,7 @@ def verify_license(email: str, key: str) -> None:
     )
     try:
         try:
-            with build_opener(_NoRedirect).open(request, timeout=90) as response:
+            with verified_opener(_NoRedirect).open(request, timeout=90) as response:
                 status = response.status
                 raw = response.read(MAX_RESPONSE + 1)
         except HTTPError as error:
@@ -117,7 +118,7 @@ def create_license(email: str) -> str:
         raise ValueError("Enter a valid email address.")
     portal = _portal_origin()
     url = f"{portal}/portal/open-account/"
-    session = build_opener(HTTPCookieProcessor(CookieJar()), _NoRedirect())
+    session = verified_opener(HTTPCookieProcessor(CookieJar()), _NoRedirect())
 
     def read_page(request):
         try:
