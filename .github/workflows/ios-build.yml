@@ -134,7 +134,21 @@ jobs:
             done
             [ -n "$READY" ] || echo "::error::The $SCENE scene did not report ready; its screenshot may be incomplete."
             sleep 3
-            xcrun simctl io "$DEVICE" screenshot "screenshots/$SCENE.png"
+            # "Ready" comes from Python; on a slow runner (above all the first launch) the
+            # screen can still be empty a moment later. Retake until the area below the
+            # status bar has content, for up to 2 minutes.
+            for TRY in $(seq 24); do
+              xcrun simctl io "$DEVICE" screenshot "screenshots/$SCENE.png"
+              python -c "
+          import sys
+          from PIL import Image
+          image = Image.open(sys.argv[1]).convert('L')
+          width, height = image.size
+          low, high = image.crop((0, height // 8, width, height)).getextrema()
+          sys.exit(0 if high - low > 24 else 1)" "screenshots/$SCENE.png" && break
+              [ "$TRY" = 24 ] && echo "::error::The $SCENE screenshot is still empty after 2 minutes."
+              sleep 5
+            done
             if [ "$SCENE" = results ]; then
               if [ -f "$LOG" ]; then
                 cp "$LOG" screenshots/results-log.txt
