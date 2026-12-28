@@ -1,41 +1,49 @@
 # SriyaApp
 
-```sh
-cd ~/Desktop/python/SriyaApp
+SriyaAI is a Flet Android app for running Sell‑2‑Ship analysis on a phone. Use **Sell 2 Ship** to select a catalogue solution or **Other** to choose a custom target and an increase or decrease goal. Upload CSV or Excel up to 50 MB with fewer than 20,000 rows.
+
+Results appear in **EDA**, **Score**, **Correlation Chart**, **Decision Tree**, **Predictions**, **Improve**, and **Agentic Summary**. Charts support pinch zoom, pan, and fit. Export PDFs and the master dataset from the applicable views.
+
+## Run locally
+
+Use the existing Conda environment and bundled analytics runtime.
+
+```bash
 conda activate sriyaai
 python src/main.py
 ```
 
-**Sell 2 Ship** offers the 37 predefined solutions from shell_v1_3. **Other/s** runs the C1 custom engine. Choose a dataset, target and direction. C1 determines whether to use regression or classification. Both workflows share EDA, Score, Correlate, Predictions, Improve and Agentic. Expand chart names in EDA to view the charts.
+The current desktop reference is `../Sell-2-Ship-final`. The app's bundled analytics are in `src/shell_runtime/`. Review differences before using `tools/bundle_shell.py`, as it rewrites that bundle and its patch anchors may differ between desktop revisions.
 
-## Connect the hosted Agentic workflow
+## Sign-in, credits, and history
 
-The app uses the v1.3 shell's Agentic prompts and validation. Analysis generates model findings on-device and automatically requests hosted narration when the connection is enabled. Provider keys stay in the shell’s existing configuration.
+The app runs analysis on the device. Sign-in, shared credits, Stripe checkout, and desktop report history call the Sell‑2‑Ship HTTPS API. The app selects the origin in this order.
 
-```sh
-cd ~/Desktop/python/SriyaApp
-conda activate sriyaai
-export SRIYA_NARRATION_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-printf '%s\n' "$SRIYA_NARRATION_TOKEN"
-python tools/narration_server.py ../shell_v1_3
-```
+1. `SRIYA_LICENSE_PORTAL_URL` in the process environment.
+2. The optional `src/assets/license-portal-url.txt` asset included at build time.
+3. The default Render origin, `https://sell2ship-render.onrender.com`.
 
-On an Android emulator connected to the Mac:
+The latest tested APK uses an ngrok HTTPS origin that forwards to Sell‑2‑Ship on the Mac. Keep both services running for shared account data. For Render, deploy the matching backend API and use the same Neon database and branch as the desktop. An earlier Render build authenticated but showed zero credits for an account with a positive desktop balance. The cause is still unverified. Saved desktop reports also require access to the archived files.
 
-```sh
-adb reverse tcp:8765 tcp:8765
-```
+**My Account → Your Dashboards (History)** combines credit history with reports saved on the phone. Tap **View Solution** to open a report, including its Agentic Summary. Phone-generated reports can reopen offline on that device. Desktop views depend on the server's archive.
 
-Open **Agent connection** in the app once. Enter `http://127.0.0.1:8765` and the server access token, then select **Save connection**. Selecting **Run analysis** starts the configured agent automatically. The **Agentic** tab shows the provider and report. A remote server origin requires HTTPS. For Mac startup, you can also pass `SRIYA_NARRATION_URL` and `SRIYA_NARRATION_TOKEN` in the app environment.
+## Build and install Android
 
-The hosted request contains the shell’s report evidence, potentially including KPI, driver, segment, supplier or facility labels. Uploaded files remain on the device. When the host is unavailable or the narration fails the shell's validation, the app can present the local report.
+Use Java 17 and the Android SDK. Builds using the current analytics bundle may require staging the Android-compatible XGBoost Python package and native libraries from a verified local build setup. Confirm the API origin before packaging.
 
-## Build and test
+```bash
+export JAVA_HOME=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+export ANDROID_HOME="$HOME/Library/Android/sdk"
 
-```sh
-python tools/bundle_shell.py ../shell_v1_3
 SRIYA_TEST_SHELL=1 PYTHONPATH=src python -B -m unittest discover -s tests -v
-flet build apk --arch arm64-v8a
+flet build apk --arch arm64-v8a armeabi-v7a x86_64 --android-legacy-packaging --output build/android-release
+
+adb="$ANDROID_HOME/platform-tools/adb"
+"$adb" devices
+"$adb" install -r build/android-release/sriyaapp.apk
+"$adb" shell am start -n com.flet.sriyaapp/.MainActivity
 ```
 
-The bundle stages analytics sources and checked-in configuration. The Django website continues to handle account, licensing, credits and Stripe checkout.
+Verify the APK signature with `apksigner`. An in-place install preserves local reports. The last verified APK is `~/Downloads/SriyaAI-Android11-Workflow-Text.apk`.
+
+See [AGENTS.md](AGENTS.md) for the source map, current project context, and verification steps.

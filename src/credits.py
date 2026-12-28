@@ -8,7 +8,7 @@ from urllib.request import Request, build_opener
 from license_login import _NoRedirect, _portal_origin
 
 
-def _portal_request(path, identity, *, max_bytes=262144, timeout=35, **payload):
+def _portal_request(path, identity, *, max_bytes=262144, timeout=90, **payload):
     email, key = identity
     request = Request(
         f"{_portal_origin()}{path}",

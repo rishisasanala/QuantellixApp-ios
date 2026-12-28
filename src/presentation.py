@@ -57,10 +57,10 @@ def workflow_card(name, description, icon, accent, on_click):
             bgcolor=accent, border_radius=12, padding=10,
         ),
         heading(name),
-        ft.Container(content=supporting(description), expand=True),
+        supporting(description),
         ft.Button(name, icon=ft.Icons.ARROW_FORWARD_ROUNDED, data=name, on_click=on_click,
                   style=BRAND_BUTTON),
-    ], spacing=10), col={"xs": 12, "md": 6}, height=218)
+    ], spacing=10), col={"xs": 12, "md": 6})
 
 
 def label(key):

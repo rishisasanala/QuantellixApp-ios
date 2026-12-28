@@ -13,7 +13,7 @@ from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, Request, bu
 
 import flet as ft
 
-DEFAULT_PORTAL = "https://sriya-unified.onrender.com"
+DEFAULT_PORTAL = "https://sell2ship-render.onrender.com"
 MAX_RESPONSE = 32768
 _EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
 

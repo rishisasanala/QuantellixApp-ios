@@ -546,7 +546,7 @@ class SignInAndCreditsTests(TestCase):
                     stripe = labelled(ios, ft.CupertinoFilledButton, "Continue to Stripe")
                     self.assertTrue(stripe.disabled)  # until the terms are accepted, as on Android
                     terms = next(c for c in walk(ios.controls[3]) if getattr(c, "content", None) == "Read Credit Terms")
-                    self.assertEqual(terms.url, "https://sriya-unified.onrender.com/portal/terms/")
+                    self.assertEqual(terms.url, "https://sell2ship-render.onrender.com/portal/terms/")  # Android's server
                 if section is not None:  # Back returns to My Account
                     back(ios, main_ios)
                     back(android, __import__("main"))
