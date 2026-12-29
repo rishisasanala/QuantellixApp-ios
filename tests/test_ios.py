@@ -539,15 +539,44 @@ class SignInAndCreditsTests(TestCase):
             self.assertEqual(main_ios.picked_day(sent), android.picked_day(sent))
 
     def test_metric_tiles_never_overflow(self):
-        """Every metric value fits its tile: at most 3 lines, smaller fonts for long values."""
-        grid = presentation_ios.metric_grid({"solution": "Reducing Scheduled Shipping Days",
+        """As on Android: no fixed tile height and the whole value at 15 pt, so tiles grow."""
+        long_value = "Reducing Scheduled Shipping Days"
+        grid = presentation_ios.metric_grid({"solution": long_value,
                                              "target": "Scheduled_shipping_days", "rows": 240})
-        for tile in grid.controls:
-            self.assertEqual(tile.height, presentation_ios.METRIC_TILE_HEIGHT)
-            caption, value = tile.content.controls[1:]
-            self.assertEqual((caption.max_lines, value.max_lines), (2, 3))
-        sizes = [tile.content.controls[2].size for tile in grid.controls]
-        self.assertEqual(sizes, [15, 15 if len("Scheduled_shipping_days") > 22 else 17, 22])
+        android = presentation.metric_grid({"solution": long_value,
+                                            "target": "Scheduled_shipping_days", "rows": 240})
+        for tile, twin in zip(grid.controls, android.controls):
+            self.assertIsNone(tile.height)
+            self.assertEqual(tile.height, twin.height)
+            value = tile.content.controls[2]
+            android_value = twin.content.controls[1]
+            self.assertEqual((value.size, value.max_lines), (android_value.size, android_value.max_lines))
+            self.assertEqual(value.value, android_value.value)
+        self.assertIn(long_value, shown_text(grid))
+
+    def test_score_labels_match_android(self):
+        payloads = {
+            "G1": {"target": "Gross margin (gross_margin_pct)", "current_sxi": 61.2, "target_sxi": 74.5,
+                   "Current Gross margin (gross_margin_pct)": "12.5",
+                   "Target Gross margin (gross_margin_pct)": "18", "r2": 0.81},
+            "G2": {"target": "net_price", "current_sxi": 55, "target_sxi": 70,
+                   "Current net_price": "42.10", "Target net_price": "n/a"},
+            "C1": {"target": "Scheduled_shipping_days", "current_sxi": 40, "target_sxi": 52,
+                   "Current Scheduled_shipping_days": 4.2, "Target Scheduled_shipping_days": 3.1},
+        }
+        for code, payload in payloads.items():
+            with self.subTest(code=code):
+                ios_words = shown_text(presentation_ios.result_view("Score", dict(payload), solution_code=code))
+                android_words = shown_text(presentation.result_view("Score", dict(payload), solution_code=code))
+                for word in android_words:
+                    if word != "Score":
+                        self.assertIn(word, ios_words)
+        g1 = shown_text(presentation_ios.result_view("Score", dict(payloads["G1"]), solution_code="G1"))
+        for word in ("Current DXI", "Target DXI", "Current Gross Margin Pct", "12.5%", "18%"):
+            self.assertIn(word, g1)
+        g2 = shown_text(presentation_ios.result_view("Score", dict(payloads["G2"]), solution_code="G2"))
+        for word in ("Current Net Price", "$42.10", "N/A"):
+            self.assertIn(word, g2)
 
     def test_feature_importance_has_no_bars(self):
         view = presentation_ios.result_view("Decision Tree", {

@@ -8,6 +8,7 @@ inset cards, large titles, SF-style type sizes and system colors.
 """
 from base64 import b64decode
 import math
+import re
 
 import flet as ft
 
@@ -124,31 +125,16 @@ def _tile_shape(tile):
 
 
 # ------------------------------------------------- same structure as Android
-def metric_size(value):
-    """Font size for a metric value, so it fits its tile in at most 3 lines."""
-    length = len(scalar(value))
-    return 22 if length <= 12 else 17 if length <= 22 else 15
-
-
-# The tile is sized for its worst case, measured on iOS: a 2-line label and a
-# 3-line value at 17 pt (a 3-line value at 17 pt overflowed the old 128 pt tile).
-METRIC_TILE_HEIGHT = 156
-
-
 def metric_grid(values, color=ACCENT):
     return ft.ResponsiveRow(
         [
             card(ft.Column([
                 ft.Container(width=18, height=3, border_radius=2, bgcolor=color),
-                text(title_case(label(key)), size=12, color=SECONDARY, max_lines=2,
-                     overflow=ft.TextOverflow.ELLIPSIS),
-                # Same text as Android: its metric values are Title Case too ("0.73 Days").
-                # Like Android, long values get a smaller font and at most 3 lines in a
-                # tile of fixed height, so the tiles stay even.
-                text(title_case(scalar(value)), size=metric_size(value),
-                     weight=ft.FontWeight.BOLD, max_lines=3, overflow=ft.TextOverflow.ELLIPSIS,
-                     tooltip=scalar(value)),
-            ], spacing=6), padding=14, height=METRIC_TILE_HEIGHT, col={"xs": 6, "md": 4})
+                text(title_case(label(key)), size=12, color=SECONDARY),
+                # As on Android: the whole value in Title Case ("0.73 Days") at 15 pt, and
+                # no fixed tile height, so a long value wraps and the tile grows to fit.
+                text(title_case(scalar(value)), size=15, weight=ft.FontWeight.BOLD),
+            ], spacing=6), padding=14, col={"xs": 6, "md": 4})
             for key, value in values.items()
         ],
         spacing=10, run_spacing=10,
@@ -477,6 +463,31 @@ def result_view(tab, payload, *, solution_code=None):
     elif tab in {"EDA", "Score"} and isinstance(payload, dict):
         if tab == "Score":
             controls = [_header(tab, title="Model Performance Metrics")]
+            # As on Android: G1/G2 show Current/Target DXI, the target's labels use its
+            # short column name, and G1/G2 target values get "%" (G1) or "$" (G2).
+            code = (solution_code or "").upper()
+            target_name = payload.get("target")
+            score = {}
+            for key, value in payload.items():
+                label_key = key
+                if code in {"G1", "G2"}:
+                    label_key = {"current_sxi": "Current DXI", "target_sxi": "Target DXI"}.get(key, key)
+                if target_name and key in (f"Current {target_name}", f"Target {target_name}"):
+                    # Desktop results can include both a description and the column name.
+                    column = re.search(r"\s+\(([\w]+)\)$", str(target_name))
+                    variable = column[1] if column else str(target_name)
+                    prefix = key.split(" ", 1)[0]
+                    label_key = f"{prefix} {variable.replace('_', ' ')}"
+                    if code in {"G1", "G2"} and value is not None:
+                        text_value = str(value).strip()
+                        try:
+                            float(text_value)
+                        except ValueError:
+                            pass
+                        else:
+                            value = f"{text_value}%" if code == "G1" else f"${text_value}"
+                score[label_key] = value
+            payload = score
         metrics = {key: value for key, value in payload.items()
                    if not isinstance(value, (dict, list, tuple))}
         nested = {key: value for key, value in payload.items()

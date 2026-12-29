@@ -108,12 +108,10 @@ def metric_grid(values):
         [
             panel(ft.Column([
                 supporting(title_case(label(key))),
-                ft.Text(title_case(scalar(value)), color=INK,
-                        size=15 if len(scalar(value)) > 22 else 19,
-                        weight=ft.FontWeight.BOLD, max_lines=3, overflow=ft.TextOverflow.ELLIPSIS,
-                        tooltip=scalar(value)),
+                ft.Text(title_case(scalar(value)), color=INK, size=15,
+                        weight=ft.FontWeight.BOLD),
             ], spacing=4),
-                  col={"xs": 6, "md": 4}, height=116)
+                  col={"xs": 6, "md": 4})
             for key, value in values.items()
         ],
         spacing=8, run_spacing=8,
@@ -421,6 +419,29 @@ def result_view(tab, payload, *, solution_code=None):
     elif tab in {"EDA", "Score"} and isinstance(payload, dict):
         if tab == "Score":
             controls = [heading("Model Performance Metrics")]
+            code = (solution_code or "").upper()
+            target_name = payload.get("target")
+            score = {}
+            for key, value in payload.items():
+                label_key = key
+                if code in {"G1", "G2"}:
+                    label_key = {"current_sxi": "Current DXI", "target_sxi": "Target DXI"}.get(key, key)
+                if target_name and key in (f"Current {target_name}", f"Target {target_name}"):
+                    # Desktop results can include both a description and the column name.
+                    column = re.search(r"\s+\(([\w]+)\)$", str(target_name))
+                    variable = column[1] if column else str(target_name)
+                    prefix = key.split(" ", 1)[0]
+                    label_key = f"{prefix} {variable.replace('_', ' ')}"
+                    if code in {"G1", "G2"} and value is not None:
+                        text = str(value).strip()
+                        try:
+                            float(text)
+                        except ValueError:
+                            pass
+                        else:
+                            value = f"{text}%" if code == "G1" else f"${text}"
+                score[label_key] = value
+            payload = score
         metrics = {key: value for key, value in payload.items()
                    if not isinstance(value, (dict, list, tuple))}
         nested = {key: value for key, value in payload.items()
