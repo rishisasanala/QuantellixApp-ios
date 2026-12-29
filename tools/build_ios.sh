@@ -4,6 +4,9 @@
 #
 #   ./tools/build_ios.sh simulator                  # .app for the iOS Simulator, no Apple account needed
 #   IOS_TEAM_ID=ABCDE12345 ./tools/build_ios.sh ipa  # signed .ipa for registered test iPhones
+#   ./tools/build_ios.sh ipa-unsigned               # unsigned .ipa for a real iPhone, to be signed
+#                                                   # by a sideloading tool (e.g. Sideloadly) with a
+#                                                   # free Apple ID; no paid Apple account needed
 #
 # Optional: SHELL_DIR (default ../shell_v1_3; the checked-in src/shell_runtime is used if absent),
 #           BUNDLE_ID (default com.sriyaai.app), PYTHON (default python3),
@@ -121,8 +124,31 @@ case "$TARGET" in
       --ios-export-method "${IOS_EXPORT_METHOD:-release-testing}"
     echo "Built build/ipa. Install with Apple Configurator or Xcode (Window > Devices), or upload to TestFlight."
     ;;
+  ipa-unsigned)
+    # Without a provisioning profile Flet runs "flutter build ipa --no-codesign", which
+    # leaves an Xcode archive. Its .app, put in a Payload folder and zipped, is an unsigned
+    # .ipa; a sideloading tool signs it with the tester's Apple ID when it installs it.
+    rm -rf build/ipa build/SriyaAi-unsigned.ipa
+    flet build ipa "${COMMON[@]}"
+    APP="$(find build/ipa -maxdepth 5 -type d -path '*.xcarchive/Products/Applications/*.app' | head -1)"
+    if [[ -z "$APP" ]]; then
+      echo "No .app found in the Xcode archive:" >&2
+      find build/ipa -maxdepth 4 >&2 || true
+      exit 1
+    fi
+    if find "$APP" -name provider-key.txt | grep -q .; then
+      echo "The app contains provider-key.txt. Unsigned test builds must not ship a key." >&2
+      exit 1
+    fi
+    STAGE="$(mktemp -d)"
+    mkdir "$STAGE/Payload"
+    ditto "$APP" "$STAGE/Payload/$(basename "$APP")"
+    ( cd "$STAGE" && zip -qry -X "$ROOT/build/SriyaAi-unsigned.ipa" Payload )
+    rm -rf "$STAGE"
+    echo "Built build/SriyaAi-unsigned.ipa ($(basename "$APP")). Install it with Sideloadly or a similar tool."
+    ;;
   *)
-    echo "Usage: $0 [simulator|ipa]" >&2
+    echo "Usage: $0 [simulator|ipa|ipa-unsigned]" >&2
     exit 2
     ;;
 esac

@@ -1,0 +1,105 @@
+# Build an UNSIGNED .ipa of the SriyaAi app for a real iPhone, on a GitHub-hosted Mac.
+# No Apple Developer account is needed here: a sideloading tool (e.g. Sideloadly on
+# Windows) signs the .ipa with the tester's own Apple ID when it installs it.
+# Start it from the Actions tab: "iPhone build (unsigned ipa)" > Run workflow.
+# Download SriyaAi-iphone-ipa from the run page under "Artifacts".
+name: iPhone build (unsigned ipa)
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: >-
+          Mac to build on. If GitHub has no free Apple-chip Mac ("job was not acquired
+          by Runner"), pick macos-15-intel: it uses a separate pool of Intel Macs.
+        type: choice
+        default: macos-15
+        options: [macos-15, macos-26, macos-15-intel]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iphone-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 100
+    env:
+      FLET_CLI_LOG_FORMAT: github     # readable flet build logs in Actions
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Cache Flutter SDK
+        uses: actions/cache@v4
+        with:
+          path: ~/flutter
+          key: flutter-${{ runner.os }}-${{ runner.arch }}-flet-1.1.4
+
+      - name: Install dependencies from pyproject.toml
+        run: |
+          python -m pip install --upgrade pip
+          python -c "import tomllib; print('\n'.join(tomllib.load(open('pyproject.toml','rb'))['project']['dependencies']))" > /tmp/requirements.txt
+          python -m pip install -r /tmp/requirements.txt
+
+      # Flet 1.1.4's plugins need the iOS 26 SDK (Xcode 26 or later).
+      - name: Select the newest Xcode (26 or later)
+        run: |
+          XCODE="$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          MAJOR="$(xcodebuild -version | head -1 | awk '{print $2}' | cut -d. -f1)"
+          if [ "$MAJOR" -lt 26 ]; then
+            echo "::error::Xcode 26 or later is required, found $(xcodebuild -version | head -1)."
+            exit 1
+          fi
+          xcodebuild -version
+
+      # Runs the test suite, then flet build ipa without signing, and packs the app
+      # into build/SriyaAi-unsigned.ipa. No provider key is built in.
+      - name: Test and build the unsigned .ipa
+        run: |
+          chmod +x tools/build_ios.sh
+          PYTHON=python ./tools/build_ios.sh ipa-unsigned
+
+      - name: Check the .ipa
+        run: |
+          IPA=build/SriyaAi-unsigned.ipa
+          test -s "$IPA" || { echo "::error::No .ipa was built."; exit 1; }
+          CHECK="$(mktemp -d)"
+          unzip -q "$IPA" -d "$CHECK"
+          APP="$(find "$CHECK/Payload" -maxdepth 1 -name '*.app' -type d | head -1)"
+          test -n "$APP" || { echo "::error::The .ipa has no Payload/*.app."; exit 1; }
+          EXE="$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          echo "App: $(basename "$APP")"
+          echo "Bundle id: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")"
+          echo "Version: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist") ($(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist"))"
+          echo "Minimum iOS: $(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP/Info.plist")"
+          echo "Executable: $(lipo -archs "$EXE")"
+          # A real iPhone needs arm64 built for iOS itself (platform IOS, not IOSSIMULATOR).
+          lipo -archs "$EXE" | grep -qw arm64 || { echo "::error::The app has no arm64 code for an iPhone."; exit 1; }
+          PLATFORM="$(xcrun vtool -show-build "$EXE" 2>/dev/null | awk '/platform/ {print $2; exit}')"
+          echo "Platform: $PLATFORM"
+          [ "$PLATFORM" = IOS ] || { echo "::error::The app is built for $PLATFORM, not for a real iPhone."; exit 1; }
+          # Never ship a provider key, loose or inside the app's Python bundle.
+          if find "$APP" -name provider-key.txt | grep -q . ||
+             find "$APP" -name '*.zip' -exec unzip -l {} \; | grep -q provider-key.txt; then
+            echo "::error::The app contains provider-key.txt."; exit 1
+          fi
+          echo "Size: $(du -h "$IPA" | cut -f1)"
+          rm -rf "$CHECK"
+
+      - name: Upload the unsigned .ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: SriyaAi-iphone-ipa
+          path: build/SriyaAi-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14

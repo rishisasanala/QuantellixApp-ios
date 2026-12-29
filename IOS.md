@@ -99,6 +99,16 @@ Builds without `SRIYA_DEMO_KEY`, including the GitHub Actions build, have no key
 
 Apps signed by a free account expire after 7 days. Press **Run** again to renew.
 
+### C2. No Mac: unsigned `.ipa` from GitHub Actions, installed from Windows (free Apple ID)
+
+1. In the **Actions** tab, open **iPhone build (unsigned ipa)** and click **Run workflow** (`.github/workflows/ios-iphone.yml`, which runs `./tools/build_ios.sh ipa-unsigned`).
+2. Download the **SriyaAi-iphone-ipa** artifact and unzip it once to get `SriyaAi-unsigned.ipa`.
+3. On Windows, install iTunes and iCloud from apple.com (not the Microsoft Store) and Sideloadly (sideloadly.io).
+4. Connect the iPhone by USB, unlock it and tap **Trust**. In Sideloadly, select the iPhone, drag in the `.ipa`, enter an Apple ID and click **Start**.
+5. On the iPhone, trust the Apple ID under **Settings › General › VPN & Device Management**, then turn on **Settings › Privacy & Security › Developer Mode** and restart.
+
+Apps signed by a free Apple ID expire after 7 days; install again with Sideloadly to renew. XGBoost is not in a real-iPhone build: iOS loads only code signed inside the app, so the engine uses its GradientBoosting fallback, and Decision Tree driver weights can differ slightly from Android.
+
 ### D. Shareable `.ipa` (paid account)
 
 ```sh
